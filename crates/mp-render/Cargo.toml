@@ -1,0 +1,15 @@
+[package]
+name = "mp-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+image.workspace = true
+mp-core = { path = "../mp-core" }
+mp-geo = { path = "../mp-geo" }
+pollster.workspace = true
+tracing.workspace = true
+wgpu.workspace = true

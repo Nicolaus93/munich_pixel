@@ -1,0 +1,127 @@
+# Munich Pixel — Master Map & Grid Configuration
+# Coordinate Reference System: ETRS89 / UTM Zone 32N (EPSG:25832) + DHHN2016 elevation (meters)
+
+[map]
+name = "munich"
+crs = "EPSG:25832"
+# Anchor (qx=0, qy=0 center) at Marienplatz
+origin_easting = 691603.2
+origin_northing = 5334752.7
+origin_elevation = 515.0
+
+[camera]
+# Azimuth in degrees clockwise from North (45° = looking from SW toward NE)
+azimuth_deg = 45.0
+# Elevation in degrees above horizon (30° = classic 2:1 pixel-art isometric projection)
+elevation_deg = 30.0
+# Fixed sun direction for deterministic architectural shading
+sun_azimuth_deg = 225.0
+sun_elevation_deg = 48.0
+
+[grid]
+# Atomic quadrant image resolution (pixels)
+quadrant_px = 512
+# Horizontal screen span covered by one quadrant (meters) -> 0.3125 m/px
+# A 2x2 generation block (1024x1024 px) covers 320m screen width (~2-3 Altstadt blocks)
+quadrant_meters = 160.0
+# Spatial chunk size for binary mesh cache (meters in UTM X/Y)
+chunk_meters = 250.0
+
+[paths]
+db_path = "data/munich.db"
+cache_dir = "data/cache"
+renders_dir = "data/renders"
+generations_dir = "data/generations"
+datasets_dir = "data/datasets"
+dzi_dir = "data/dzi"
+
+# Pilot bounding box in UTM 32N (Altstadt-Lehel core within downloaded innenstadt.gml + lehel.gml)
+[pilot_bounds]
+min_easting = 690800.0
+max_easting = 692800.0
+min_northing = 5334200.0
+max_northing = 5335500.0
+
+[[landmarks]]
+id = "marienplatz"
+name = "Marienplatz & Neues Rathaus"
+easting = 691603.2
+northing = 5334752.7
+anchor = true
+
+[[landmarks]]
+id = "frauenkirche"
+name = "Frauenkirche"
+easting = 691459.0
+northing = 5334912.2
+anchor = true
+
+[[landmarks]]
+id = "viktualienmarkt"
+name = "Viktualienmarkt"
+easting = 691662.5
+northing = 5334530.9
+anchor = true
+
+[[landmarks]]
+id = "residenz"
+name = "Residenz & Odeonsplatz"
+easting = 691782.5
+northing = 5335202.2
+anchor = true
+
+[[landmarks]]
+id = "stachus"
+name = "Karlsplatz (Stachus)"
+easting = 690878.8
+northing = 5334947.8
+anchor = false
+
+[[landmarks]]
+id = "hauptbahnhof"
+name = "München Hauptbahnhof"
+easting = 690439.4
+northing = 5335056.3
+anchor = false
+
+[[landmarks]]
+id = "sendlinger_tor"
+name = "Sendlinger Tor"
+easting = 691025.0
+northing = 5334381.7
+anchor = false
+
+[[landmarks]]
+id = "hofgarten"
+name = "Hofgarten"
+easting = 691924.7
+northing = 5335402.8
+anchor = false
+
+[[landmarks]]
+id = "deutsches_museum"
+name = "Deutsches Museum"
+easting = 692222.3
+northing = 5333970.8
+anchor = true
+
+[[landmarks]]
+id = "praterinsel"
+name = "Praterinsel"
+easting = 692671.7
+northing = 5334671.3
+anchor = false
+
+[[landmarks]]
+id = "maximilianeum"
+name = "Maximilianeum"
+easting = 693016.9
+northing = 5334701.8
+anchor = true
+
+[[landmarks]]
+id = "friedensengel"
+name = "Friedensengel"
+easting = 693172.7
+northing = 5335272.3
+anchor = false

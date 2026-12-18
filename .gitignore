@@ -1,0 +1,24 @@
+# Rust build outputs
+/target/
+**/*.rs.bk
+
+# Project data & raw assets (large geospatial files & generated tiles)
+/assets/
+/data/
+
+# Python / ML
+ml/.venv/
+ml/__pycache__/
+**/__pycache__/
+*.pyc
+
+# Web / JS
+web/**/node_modules/
+web/**/dist/
+
+# Environment & OS files
+.env
+.env.local
+.DS_Store
+*.db-wal
+*.db-shm

@@ -1,0 +1,19 @@
+[package]
+name = "mp-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "munich-pixel"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+image.workspace = true
+mp-core = { path = "../mp-core" }
+mp-geo = { path = "../mp-geo" }
+mp-render = { path = "../mp-render" }
+tracing.workspace = true
+tracing-subscriber.workspace = true
