@@ -194,6 +194,32 @@ impl TerrainGrid {
         self.heights_rel[r * self.cols + c]
     }
 
+    /// Bilinearly sample origin-relative ground elevation at origin-relative `(rel_x, rel_y)` meters.
+    pub fn sample_rel_height(&self, rel_x: f64, rel_y: f64) -> f32 {
+        if self.cols == 0 || self.rows == 0 {
+            return 0.0;
+        }
+        let abs_e = self.origin_easting + rel_x;
+        let abs_n = self.origin_northing + rel_y;
+        let fx = ((abs_e - self.min_e) / self.cell_size_m).clamp(0.0, (self.cols - 1) as f64);
+        let fy = ((abs_n - self.min_n) / self.cell_size_m).clamp(0.0, (self.rows - 1) as f64);
+        let c0 = (fx.floor() as usize).min(self.cols - 1);
+        let r0 = (fy.floor() as usize).min(self.rows - 1);
+        let c1 = (c0 + 1).min(self.cols - 1);
+        let r1 = (r0 + 1).min(self.rows - 1);
+        let tx = (fx - c0 as f64) as f32;
+        let ty = (fy - r0 as f64) as f32;
+
+        let h00 = self.height_at(c0, r0);
+        let h10 = self.height_at(c1, r0);
+        let h01 = self.height_at(c0, r1);
+        let h11 = self.height_at(c1, r1);
+
+        let hx0 = h00 + (h10 - h00) * tx;
+        let hx1 = h01 + (h11 - h01) * tx;
+        hx0 + (hx1 - hx0) * ty
+    }
+
     fn normal_at(&self, c: usize, r: usize) -> [f32; 3] {
         let cl = c.saturating_sub(1);
         let cr = (c + 1).min(self.cols - 1);

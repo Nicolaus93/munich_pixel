@@ -4,7 +4,10 @@ use anyhow::{Context, Result, anyhow};
 use bytemuck::{Pod, Zeroable};
 use image::{ImageBuffer, Rgba};
 use mp_core::{IsoProjection, MunichConfig, QuadrantCoord, UtmBounds, Vec3};
-use mp_geo::{MeshVertex, TerrainGrid, load_chunks_for_utm_bounds, load_terrain};
+use mp_geo::{
+    MeshVertex, TerrainGrid, load_bridge_atlas_for_utm_bounds, load_chunks_for_utm_bounds,
+    load_foliage_chunks_for_utm_bounds, load_ground_atlas_for_utm_bounds, load_terrain,
+};
 use wgpu::util::DeviceExt;
 
 const SHADOW_MAP_SIZE: u32 = 2048;
@@ -160,6 +163,16 @@ impl TileRenderer {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -567,6 +580,14 @@ impl TileRenderer {
             }
         }
 
+        // 3. Optional OSM 3D foliage chunks (trees cast real shadows & occlude around buildings)
+        let foliage_chunks = load_foliage_chunks_for_utm_bounds(cache_dir, query_utm)?;
+        for chunk in &foliage_chunks {
+            let base = vertices.len() as u32;
+            vertices.extend(chunk.vertices.iter().map(GpuVertex::from));
+            indices.extend(chunk.indices.iter().map(|&i| base + i));
+        }
+
         let triangles_rendered = indices.len() / 3;
 
         let vb = self
@@ -583,6 +604,73 @@ impl TileRenderer {
                 contents: bytemuck::cast_slice(&indices),
                 usage: wgpu::BufferUsages::INDEX,
             });
+
+        // Optional OSM stitched ground & bridge-deck atlases for visible camera area (globally aligned)
+        let atlas_bounds = cam_utm.expand(40.0);
+        let ground_atlas = load_ground_atlas_for_utm_bounds(cache_dir, atlas_bounds)?;
+        let (ground_tex_opt, ground_mode, uv_xform) = if let Some((
+            rgba,
+            atlas_w,
+            atlas_h,
+            rel_min_x,
+            rel_min_y,
+            span_x,
+            span_y,
+        )) = ground_atlas
+        {
+            let tex = self.device.create_texture_with_data(
+                &self.queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("osm-ground-atlas"),
+                    size: wgpu::Extent3d {
+                        width: atlas_w,
+                        height: atlas_h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &rgba,
+            );
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            (
+                Some((tex, view)),
+                1.0f32, // 1.0 = OSM ground texture (ground + 3D bridge decks, not building roofs)
+                [rel_min_x, rel_min_y, 1.0 / span_x, 1.0 / span_y],
+            )
+        } else {
+            (None, 0.0f32, [0.0, 0.0, 1.0, 1.0])
+        };
+
+        let bridge_atlas = load_bridge_atlas_for_utm_bounds(cache_dir, atlas_bounds)?;
+        let bridge_tex_opt = bridge_atlas.map(|(rgba, atlas_w, atlas_h, _, _, _, _)| {
+            let tex = self.device.create_texture_with_data(
+                &self.queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("osm-bridge-atlas"),
+                    size: wgpu::Extent3d {
+                        width: atlas_w,
+                        height: atlas_h,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &rgba,
+            );
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            (tex, view)
+        });
 
         // Build deterministic camera & world-snapped light view-projection matrices.
         let view_proj = build_ortho_vp(
@@ -638,9 +726,9 @@ impl TileRenderer {
                 proj.forward.x as f32,
                 proj.forward.y as f32,
                 proj.forward.z as f32,
-                0.0, // dop20_enabled = 0 until GeoTIFF draped imagery is added
+                ground_mode,
             ],
-            dop20_uv_xform: [0.0, 0.0, 1.0, 1.0],
+            dop20_uv_xform: uv_xform,
         };
 
         let cam_buf = self
@@ -650,6 +738,15 @@ impl TileRenderer {
                 contents: bytemuck::bytes_of(&cam_uniform),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
+
+        let ground_view_ref = ground_tex_opt
+            .as_ref()
+            .map(|(_, v)| v)
+            .unwrap_or(&self.fallback_dop20_view);
+        let bridge_view_ref = bridge_tex_opt
+            .as_ref()
+            .map(|(_, v)| v)
+            .unwrap_or(ground_view_ref);
 
         let cam_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("camera-bg"),
@@ -661,11 +758,15 @@ impl TileRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.fallback_dop20_view),
+                    resource: wgpu::BindingResource::TextureView(ground_view_ref),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.dop20_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(bridge_view_ref),
                 },
             ],
         });

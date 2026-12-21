@@ -126,7 +126,7 @@ munich_pixel/
 - [x] Build a streaming `quick-xml` parser for Bavaria LDBV CityGML 1.0 (`bldg:Building`, `bldg:WallSurface`, `bldg:RoofSurface`, `bldg:GroundSurface`, `bldg:function`, `bldg:roofType`, `bldg:measuredHeight`).
 - [x] Triangulate arbitrary 3D polygons (projected onto each polygon's local plane + `earcutr`, supporting interior holes).
 - [x] Bake parsed geometry from `assets/innenstadt.gml` and `assets/lehel.gml` into spatially indexed binary chunks (`data/cache/`) so rendering loads in milliseconds instead of re-parsing 283 MB of XML.
-- [ ] Add optional loaders for **LDBV DOP20** orthophotos (GeoTIFF) and **DGM1** elevation grids + OSM water/park polygons (deferred to Phase 2 shading pass).
+- [x] Add pure-Rust **OpenStreetMap (`.osm.pbf`)** ingestion (`munich-pixel fetch-osm` + `munich-pixel ingest-osm`) with exact WGS84 → `EPSG:25832` projection, per-chunk `768×768` anti-aliased semantic ground maps (Isar/Eisbach water, gravel banks, parks, woodland, plazas, roads, rail/tram, bridges), 3D tree canopies (`foliage_*.mpchunk`), and automatic SQLite `has_water`/`has_park` tagging.
 - [x] CLI command: `munich-pixel ingest assets/*.gml` (prints building count, bounds, height stats, and landmark sanity checks like Frauenkirche ~99 m).
 
 ### Phase 2 — Headless Native Orthographic Renderer (`mp-render`)
@@ -135,8 +135,8 @@ munich_pixel/
   - [x] Semantic material palette derived from `bldg:roofType` & `bldg:function` (terracotta pitched roofs, patina copper/slate spires for churches/civic buildings, flat gravel roofs, warm pastel/ochre/cream Munich facades + storey rhythm).
   - [x] Global smooth terrain heightfield (`terrain.mpterrain`) capturing the 26 m elevation drop from the Gasteig/Haidhausen bluff down to the Isar valley.
   - [x] Directional sunlight + world-snapped `2048 × 2048` 3×3 PCF shadow map + `2×` SSAA normal/depth/building-ID crease outlines.
-  - [ ] Optional draped **DOP20** aerial imagery on terrain and roof surfaces + **DGM1** terrain + OSM water/tree proxies (shader bind group already wired, ready whenever DOP20/OSM assets are added).
-- [x] Pixel-exact seam test (`munich-pixel verify-seams`): verified horizontal (`mean_abs_diff = 0.000038`) and vertical (`mean_abs_diff = 0.000230`) overlap alignment across adjacent `2×2` renders.
+  - [x] Seamless chunk-stitched **OSM ground texture atlas** (turquoise Isar with water ripple/glint, gravel banks, Munich parks, cobblestone plazas, street hierarchy, rail/tram tracks, bridges) + **3D low-poly tree canopies** casting real shadows.
+- [x] Pixel-exact seam test (`munich-pixel verify-seams`): verified horizontal and vertical overlap alignment across adjacent `2×2` renders.
 - [x] CLI commands: `munich-pixel render --qx <QX> --qy <QY> [--save-quadrants]` and `munich-pixel verify-seams`.
 
 ### Phase 3 — Munich Art Direction & Golden Seed Dataset (`ml/`)

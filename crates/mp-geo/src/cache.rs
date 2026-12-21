@@ -19,6 +19,8 @@ pub enum SurfaceKind {
     Wall = 1,
     Roof = 2,
     Other = 3,
+    Foliage = 4,
+    Trunk = 5,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,14 +33,25 @@ pub enum BuildingCategory {
     Church = 4,
     TransitOrIndustrial = 5,
     Historic = 6,
+    Bridge = 7,
+    WaterwayStructure = 8,
 }
 
 impl BuildingCategory {
-    /// Classify German AdV ALKIS/CityGML building function codes (e.g., `31001_1000`, `31001_3041`).
+    /// Classify German AdV ALKIS/CityGML function codes:
+    /// - `53001_*`: `AX_BauwerkImVerkehrsbereich` (bridges, footbridges, overpasses)
+    /// - `53009_*`: `AX_BauwerkImGewaesserbereich` (weirs, dams, locks, river walls)
+    /// - `31001_*`: `AX_Gebaeude` (buildings by usage code)
     pub fn from_adv_function(func: Option<&str>) -> Self {
         let Some(f) = func else {
             return Self::Generic;
         };
+        if f.starts_with("53001_") {
+            return Self::Bridge;
+        }
+        if f.starts_with("53009_") {
+            return Self::WaterwayStructure;
+        }
         let suffix = f.rsplit('_').next().unwrap_or(f);
         let Ok(code) = suffix.parse::<u32>() else {
             return Self::Generic;
@@ -117,6 +130,10 @@ pub struct CacheManifest {
     pub bounds_z: [f64; 2],
     pub tallest_buildings: Vec<TallBuildingSummary>,
     pub chunks: Vec<ChunkMeta>,
+    /// 2D origin-relative XY footprints of CityGML 3D bridge decks (`53001_*`), used by OSM
+    /// rasterization to keep river water clean underneath elevated bridges and bake crisp bridge decks.
+    #[serde(default)]
+    pub bridge_footprints: Vec<Vec<[f32; 2]>>,
 }
 
 #[derive(Debug, Clone)]
@@ -196,41 +213,11 @@ pub fn ingest_citygml_files(
     let cache_dir = cache_dir.as_ref();
     fs::create_dir_all(cache_dir)?;
 
-    // Parse GML files in parallel across cores.
-    let parsed_per_file: Vec<(String, Vec<Building>)> = gml_paths
-        .par_iter()
-        .map(|path| {
-            let bldgs = parse_citygml_file(path)?;
-            let name = path
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
-            Ok((name, bldgs))
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let mut source_files = Vec::with_capacity(parsed_per_file.len());
-    let mut seen_ids = HashSet::new();
-    let mut unique_buildings = Vec::new();
-    let mut duplicate_buildings_skipped = 0usize;
-
-    for (name, bldgs) in parsed_per_file {
-        source_files.push(name);
-        for b in bldgs {
-            if !b.gml_id.is_empty() && !seen_ids.insert(b.gml_id.clone()) {
-                duplicate_buildings_skipped += 1;
-                continue;
-            }
-            unique_buildings.push(b);
-        }
-    }
-
     let origin_e = cfg.map.origin_easting;
     let origin_n = cfg.map.origin_northing;
     let origin_z = cfg.map.origin_elevation;
     let chunk_m = cfg.grid.chunk_meters;
 
-    // Triangulate buildings in parallel before binning into spatial chunks.
     struct TriangulatedBuilding {
         cx: i32,
         cy: i32,
@@ -242,94 +229,14 @@ pub fn ingest_citygml_files(
         max_n: f64,
         min_z: f64,
         max_z: f64,
+        is_bridge: bool,
+        bridge_rings: Vec<Vec<[f32; 2]>>,
         summary: TallBuildingSummary,
     }
 
-    let triangulated: Vec<TriangulatedBuilding> = unique_buildings
-        .par_iter()
-        .filter_map(|b| {
-            let (cent_e, cent_n) = building_centroid_xy(b)?;
-            let cx = ((cent_e - origin_e) / chunk_m).floor() as i32;
-            let cy = ((cent_n - origin_n) / chunk_m).floor() as i32;
-
-            let category = BuildingCategory::from_adv_function(b.function.as_deref()) as u8;
-            let b_hash = fnv1a_32(&b.gml_id);
-
-            let mut vertices = Vec::new();
-            let mut indices = Vec::new();
-            let mut min_e = f64::INFINITY;
-            let mut max_e = f64::NEG_INFINITY;
-            let mut min_n = f64::INFINITY;
-            let mut max_n = f64::NEG_INFINITY;
-            let mut min_z = f64::INFINITY;
-            let mut max_z = f64::NEG_INFINITY;
-
-            for poly in &b.polygons {
-                // Skip ground surfaces for rendering if desired? Keep them tagged so renderer can choose.
-                let Some((pts, tri_idx, normal)) =
-                    triangulate_polygon_3d(&poly.exterior, &poly.interiors)
-                else {
-                    continue;
-                };
-                let base_idx = vertices.len() as u32;
-                let norm_f32 = [normal.x as f32, normal.y as f32, normal.z as f32];
-                for p in pts {
-                    min_e = min_e.min(p[0]);
-                    max_e = max_e.max(p[0]);
-                    min_n = min_n.min(p[1]);
-                    max_n = max_n.max(p[1]);
-                    min_z = min_z.min(p[2]);
-                    max_z = max_z.max(p[2]);
-                    vertices.push(MeshVertex {
-                        pos: [
-                            (p[0] - origin_e) as f32,
-                            (p[1] - origin_n) as f32,
-                            (p[2] - origin_z) as f32,
-                        ],
-                        normal: norm_f32,
-                        surface_kind: poly.surface_kind as u8,
-                        building_category: category,
-                        roof_type: b.roof_type,
-                        building_hash: b_hash,
-                    });
-                }
-                for i in tri_idx {
-                    indices.push(base_idx + i);
-                }
-            }
-
-            if indices.is_empty() {
-                return None;
-            }
-
-            let height_m = b
-                .measured_height
-                .unwrap_or_else(|| (max_z - min_z).max(0.0) as f32);
-
-            Some(TriangulatedBuilding {
-                cx,
-                cy,
-                vertices,
-                indices,
-                min_e,
-                max_e,
-                min_n,
-                max_n,
-                min_z,
-                max_z,
-                summary: TallBuildingSummary {
-                    gml_id: b.gml_id.clone(),
-                    height_m,
-                    roof_type: b.roof_type,
-                    function: b.function.clone(),
-                    street_name: b.street_name.clone(),
-                    easting: cent_e,
-                    northing: cent_n,
-                },
-            })
-        })
-        .collect();
-
+    let mut source_files = Vec::with_capacity(gml_paths.len());
+    let mut seen_ids = HashSet::new();
+    let mut duplicate_buildings_skipped = 0usize;
     let mut chunks_map: HashMap<(i32, i32), ChunkAccum> = HashMap::new();
     let mut global_min_e = f64::INFINITY;
     let mut global_max_e = f64::NEG_INFINITY;
@@ -337,41 +244,167 @@ pub fn ingest_citygml_files(
     let mut global_max_n = f64::NEG_INFINITY;
     let mut global_min_z = f64::INFINITY;
     let mut global_max_z = f64::NEG_INFINITY;
-    let mut summaries = Vec::with_capacity(triangulated.len());
-    let mut ground_samples = Vec::with_capacity(triangulated.len());
+    let mut summaries: Vec<TallBuildingSummary> = Vec::new();
+    let mut ground_samples: Vec<(f64, f64, f64)> = Vec::new();
+    let mut bridge_footprints: Vec<Vec<[f32; 2]>> = Vec::new();
 
-    for tb in triangulated {
-        global_min_e = global_min_e.min(tb.min_e);
-        global_max_e = global_max_e.max(tb.max_e);
-        global_min_n = global_min_n.min(tb.min_n);
-        global_max_n = global_max_n.max(tb.max_n);
-        global_min_z = global_min_z.min(tb.min_z);
-        global_max_z = global_max_z.max(tb.max_z);
-        ground_samples.push((tb.summary.easting, tb.summary.northing, tb.min_z));
-        summaries.push(tb.summary);
+    // Process one GML tile at a time (triangulating each tile across all CPU cores) so
+    // peak RAM stays bounded even when ingesting 20–100 tiles across all of Munich.
+    for path in gml_paths {
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        source_files.push(name);
 
-        let entry = chunks_map.entry((tb.cx, tb.cy)).or_default();
-        let base = entry.vertices.len() as u32;
-        entry.vertices.extend(tb.vertices);
-        entry.indices.extend(tb.indices.into_iter().map(|i| base + i));
-        entry.min_e = entry.min_e.min(tb.min_e);
-        entry.max_e = entry.max_e.max(tb.max_e);
-        entry.min_n = entry.min_n.min(tb.min_n);
-        entry.max_n = entry.max_n.max(tb.max_n);
-        entry.min_z = entry.min_z.min(tb.min_z);
-        entry.max_z = entry.max_z.max(tb.max_z);
-        entry.building_count += 1;
+        let bldgs = parse_citygml_file(path)?;
+        let mut unique_file_buildings = Vec::with_capacity(bldgs.len());
+        for b in bldgs {
+            if !b.gml_id.is_empty() && !seen_ids.insert(b.gml_id.clone()) {
+                duplicate_buildings_skipped += 1;
+                continue;
+            }
+            unique_file_buildings.push(b);
+        }
+
+        let triangulated: Vec<TriangulatedBuilding> = unique_file_buildings
+            .par_iter()
+            .filter_map(|b| {
+                let (cent_e, cent_n) = building_centroid_xy(b)?;
+                let cx = ((cent_e - origin_e) / chunk_m).floor() as i32;
+                let cy = ((cent_n - origin_n) / chunk_m).floor() as i32;
+
+                let category_enum = BuildingCategory::from_adv_function(b.function.as_deref());
+                let is_bridge = category_enum == BuildingCategory::Bridge;
+                let category = category_enum as u8;
+                let b_hash = fnv1a_32(&b.gml_id);
+
+                let mut vertices = Vec::new();
+                let mut indices = Vec::new();
+                let mut bridge_rings = Vec::new();
+                let mut min_e = f64::INFINITY;
+                let mut max_e = f64::NEG_INFINITY;
+                let mut min_n = f64::INFINITY;
+                let mut max_n = f64::NEG_INFINITY;
+                let mut min_z = f64::INFINITY;
+                let mut max_z = f64::NEG_INFINITY;
+
+                for poly in &b.polygons {
+                    if is_bridge
+                        && poly.surface_kind == SurfaceKind::Roof
+                        && poly.exterior.len() >= 3
+                    {
+                        let ring: Vec<[f32; 2]> = poly
+                            .exterior
+                            .iter()
+                            .map(|p| [(p[0] - origin_e) as f32, (p[1] - origin_n) as f32])
+                            .collect();
+                        bridge_rings.push(ring);
+                    }
+                    let Some((pts, tri_idx, normal)) =
+                        triangulate_polygon_3d(&poly.exterior, &poly.interiors)
+                    else {
+                        continue;
+                    };
+                    let base_idx = vertices.len() as u32;
+                    let norm_f32 = [normal.x as f32, normal.y as f32, normal.z as f32];
+                    for p in pts {
+                        min_e = min_e.min(p[0]);
+                        max_e = max_e.max(p[0]);
+                        min_n = min_n.min(p[1]);
+                        max_n = max_n.max(p[1]);
+                        min_z = min_z.min(p[2]);
+                        max_z = max_z.max(p[2]);
+                        vertices.push(MeshVertex {
+                            pos: [
+                                (p[0] - origin_e) as f32,
+                                (p[1] - origin_n) as f32,
+                                (p[2] - origin_z) as f32,
+                            ],
+                            normal: norm_f32,
+                            surface_kind: poly.surface_kind as u8,
+                            building_category: category,
+                            roof_type: b.roof_type,
+                            building_hash: b_hash,
+                        });
+                    }
+                    for i in tri_idx {
+                        indices.push(base_idx + i);
+                    }
+                }
+
+                if indices.is_empty() {
+                    return None;
+                }
+
+                let height_m = b
+                    .measured_height
+                    .unwrap_or_else(|| (max_z - min_z).max(0.0) as f32);
+
+                Some(TriangulatedBuilding {
+                    cx,
+                    cy,
+                    vertices,
+                    indices,
+                    min_e,
+                    max_e,
+                    min_n,
+                    max_n,
+                    min_z,
+                    max_z,
+                    is_bridge,
+                    bridge_rings,
+                    summary: TallBuildingSummary {
+                        gml_id: b.gml_id.clone(),
+                        height_m,
+                        roof_type: b.roof_type,
+                        function: b.function.clone(),
+                        street_name: b.street_name.clone(),
+                        easting: cent_e,
+                        northing: cent_n,
+                    },
+                })
+            })
+            .collect();
+
+        for tb in triangulated {
+            global_min_e = global_min_e.min(tb.min_e);
+            global_max_e = global_max_e.max(tb.max_e);
+            global_min_n = global_min_n.min(tb.min_n);
+            global_max_n = global_max_n.max(tb.max_n);
+            global_min_z = global_min_z.min(tb.min_z);
+            global_max_z = global_max_z.max(tb.max_z);
+            if tb.is_bridge {
+                bridge_footprints.extend(tb.bridge_rings);
+            } else {
+                ground_samples.push((tb.summary.easting, tb.summary.northing, tb.min_z));
+            }
+            summaries.push(tb.summary);
+
+            let entry = chunks_map.entry((tb.cx, tb.cy)).or_default();
+            let base = entry.vertices.len() as u32;
+            entry.vertices.extend(tb.vertices);
+            entry.indices.extend(tb.indices.into_iter().map(|i| base + i));
+            entry.min_e = entry.min_e.min(tb.min_e);
+            entry.max_e = entry.max_e.max(tb.max_e);
+            entry.min_n = entry.min_n.min(tb.min_n);
+            entry.max_n = entry.max_n.max(tb.max_n);
+            entry.min_z = entry.min_z.min(tb.min_z);
+            entry.max_z = entry.max_z.max(tb.max_z);
+            entry.building_count += 1;
+        }
+
+        // Keep top 15 tallest buildings bounded across tiles.
+        summaries.sort_by(|a, b| b.height_m.total_cmp(&a.height_m));
+        summaries.truncate(15);
     }
 
-    // Keep top 15 tallest buildings for quick sanity verification (e.g. Frauenkirche ~99m).
-    summaries.sort_by(|a, b| b.height_m.total_cmp(&a.height_m));
-    summaries.truncate(15);
-
-    // Clean old chunk files so stale chunks never linger.
+    // Clean old CityGML chunk files so stale chunks never linger (preserve OSM foliage chunks).
     for entry in fs::read_dir(cache_dir)? {
         let entry = entry?;
         let p = entry.path();
-        if p.extension().is_some_and(|ext| ext == "mpchunk") {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("chunk_") && p.extension().is_some_and(|ext| ext == "mpchunk") {
             let _ = fs::remove_file(p);
         }
     }
@@ -437,6 +470,7 @@ pub fn ingest_citygml_files(
         bounds_z: [global_min_z, global_max_z],
         tallest_buildings: summaries,
         chunks: chunk_metas,
+        bridge_footprints,
     };
 
     let manifest_path = cache_dir.join("manifest.json");
@@ -511,4 +545,29 @@ pub fn load_chunks_for_utm_bounds(
         .par_iter()
         .map(|meta| load_chunk(cache_dir, &meta.file))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_adv_bridges_and_weirs_distinct_from_buildings() {
+        assert_eq!(
+            BuildingCategory::from_adv_function(Some("53001_1800")),
+            BuildingCategory::Bridge
+        );
+        assert_eq!(
+            BuildingCategory::from_adv_function(Some("53009_2050")),
+            BuildingCategory::WaterwayStructure
+        );
+        assert_eq!(
+            BuildingCategory::from_adv_function(Some("31001_1000")),
+            BuildingCategory::Residential
+        );
+        assert_eq!(
+            BuildingCategory::from_adv_function(Some("31001_3041")),
+            BuildingCategory::Church
+        );
+    }
 }

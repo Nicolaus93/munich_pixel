@@ -20,11 +20,13 @@ struct CameraUniform {
 @group(0) @binding(0)
 var<uniform> cam: CameraUniform;
 
-// Optional draped orthophoto texture (1x1 white fallback when dop20 is disabled)
+// Optional draped ground / bridge-deck textures (1x1 white fallback when disabled)
 @group(0) @binding(1)
 var dop20_tex: texture_2d<f32>;
 @group(0) @binding(2)
 var dop20_sampler: sampler;
+@group(0) @binding(3)
+var bridge_tex: texture_2d<f32>;
 
 // Shadow map (comparison texture)
 @group(1) @binding(0)
@@ -93,7 +95,18 @@ fn value_noise_2d(p: vec2<f32>) -> f32 {
 
 fn munich_wall_color(category: u32, h1: f32, h2: f32, pos: vec3<f32>) -> vec3<f32> {
     var base: vec3<f32>;
-    if (category == 4u) {
+    if (category == 7u) {
+        // CityGML 3D bridge sides / stone piers / arches: Bavarian limestone ashlar masonry
+        base = mix(vec3<f32>(0.76, 0.72, 0.65), vec3<f32>(0.82, 0.78, 0.70), h1);
+        let course = select(1.0, 0.92, fract(pos.z / 1.15) < 0.16);
+        let micro = 0.96 + 0.08 * value_noise_2d(pos.xy * 0.35 + vec2<f32>(pos.z * 0.4, 0.0));
+        return clamp(base * course * micro, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else if (category == 8u) {
+        // River weirs, embankments, dams: weathered darker river stone / concrete
+        base = mix(vec3<f32>(0.62, 0.60, 0.56), vec3<f32>(0.70, 0.68, 0.63), h1);
+        let micro = 0.95 + 0.10 * value_noise_2d(pos.xy * 0.4);
+        return clamp(base * micro, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else if (category == 4u) {
         // Churches: warm Munich cathedral brick / limestone ochre
         base = mix(vec3<f32>(0.76, 0.62, 0.49), vec3<f32>(0.84, 0.78, 0.66), h1);
     } else if (category == 6u) {
@@ -133,6 +146,13 @@ fn munich_wall_color(category: u32, h1: f32, h2: f32, pos: vec3<f32>) -> vec3<f3
 
 fn munich_roof_color(category: u32, roof_type: u32, h1: f32, h2: f32, pos: vec3<f32>, normal_z: f32) -> vec3<f32> {
     var base: vec3<f32>;
+
+    if (category == 8u) {
+        // River weir / embankment top slab: weathered pale river stone
+        base = mix(vec3<f32>(0.68, 0.66, 0.62), vec3<f32>(0.75, 0.73, 0.68), h1);
+        let grain = 0.95 + 0.10 * value_noise_2d(pos.xy * 0.35);
+        return clamp(base * grain, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
 
     // Churches, domes, cones, or historic landmarks -> patina copper green or dark slate
     if (category == 4u || roof_type == 3600u || roof_type == 3700u) {
@@ -199,6 +219,33 @@ fn sample_shadow_pcf(light_clip: vec4<f32>, ndotl: f32) -> f32 {
     return sum / 9.0;
 }
 
+fn munich_foliage_color(category: u32, h1: f32, h2: f32, pos: vec3<f32>, n_z: f32) -> vec3<f32> {
+    var base: vec3<f32>;
+    if (category == 1u) {
+        // Bavarian spruce / conifer
+        base = mix(vec3<f32>(0.13, 0.28, 0.16), vec3<f32>(0.21, 0.37, 0.20), h1);
+    } else {
+        // Munich chestnut / linden / maple summer greens
+        let idx = u32(floor(h1 * 5.0)) % 5u;
+        if (idx == 0u) {
+            base = vec3<f32>(0.23, 0.44, 0.17); // lush park green
+        } else if (idx == 1u) {
+            base = vec3<f32>(0.30, 0.50, 0.20); // sunlit linden green
+        } else if (idx == 2u) {
+            base = vec3<f32>(0.19, 0.38, 0.16); // deep chestnut green
+        } else if (idx == 3u) {
+            base = vec3<f32>(0.36, 0.52, 0.21); // warm yellow-green crown
+        } else {
+            base = vec3<f32>(0.25, 0.43, 0.21); // soft olive-green
+        }
+        base = base * (0.92 + 0.16 * h2);
+    }
+    // Subtle leafy dapple and crown-top lift for classic isometric canopy volume
+    let dapple = 0.90 + 0.20 * value_noise_2d(pos.xy * 0.75 + vec2<f32>(pos.z * 0.55, 0.0));
+    let crown_lift = 0.85 + 0.28 * clamp(n_z * 0.5 + 0.5, 0.0, 1.0);
+    return clamp(base * dapple * crown_lift, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @fragment
 fn fs_main(in: MainVsOut) -> MainFsOut {
     var n = normalize(in.world_normal);
@@ -217,35 +264,57 @@ fn fs_main(in: MainVsOut) -> MainFsOut {
     let h2 = hash_u32_to_f32(b_hash ^ 0x9e3779b9u);
 
     var albedo: vec3<f32>;
+    var is_water = false;
     if (surface_kind == 0u) {
-        // Ground / streets / squares
+        // Ground / streets / parks / Isar river
         if (cam.cam_fwd_flags.w > 0.5) {
             let uv = (in.world_pos.xy - cam.dop20_uv_xform.xy) * cam.dop20_uv_xform.zw;
-            albedo = textureSample(dop20_tex, dop20_sampler, uv).rgb;
+            let tex = textureSampleLevel(dop20_tex, dop20_sampler, uv, 0.0).rgb;
+            if (tex.b > tex.r * 1.45 && tex.g > tex.r * 1.30) {
+                is_water = true;
+                let ripple = 0.94 + 0.12 * value_noise_2d(in.world_pos.xy * vec2<f32>(0.22, 0.55));
+                albedo = tex * ripple;
+            } else {
+                let grain = 0.975 + 0.05 * value_noise_2d(in.world_pos.xy * 0.28);
+                albedo = tex * grain;
+            }
         } else {
             let cobble = 0.96 + 0.08 * value_noise_2d(in.world_pos.xy * 0.18);
             let macro_v = 0.96 + 0.07 * value_noise_2d(in.world_pos.xy * 0.03);
             albedo = vec3<f32>(0.73, 0.71, 0.66) * cobble * macro_v;
         }
     } else if (surface_kind == 2u) {
-        albedo = munich_roof_color(category, roof_type, h1, h2, in.world_pos, n.z);
-        if (cam.cam_fwd_flags.w > 0.5) {
+        if (category == 7u && cam.cam_fwd_flags.w > 0.5) {
+            // CityGML 3D bridge deck: drape dedicated OSM bridge-deck road/sidewalk/tram texture!
             let uv = (in.world_pos.xy - cam.dop20_uv_xform.xy) * cam.dop20_uv_xform.zw;
-            let ortho = textureSample(dop20_tex, dop20_sampler, uv).rgb;
-            albedo = mix(albedo, ortho, 0.65);
+            let tex = textureSampleLevel(bridge_tex, dop20_sampler, uv, 0.0).rgb;
+            let grain = 0.975 + 0.05 * value_noise_2d(in.world_pos.xy * 0.28);
+            albedo = tex * grain;
+        } else {
+            albedo = munich_roof_color(category, roof_type, h1, h2, in.world_pos, n.z);
+            if (cam.cam_fwd_flags.w > 1.5) {
+                let uv = (in.world_pos.xy - cam.dop20_uv_xform.xy) * cam.dop20_uv_xform.zw;
+                let ortho = textureSampleLevel(dop20_tex, dop20_sampler, uv, 0.0).rgb;
+                albedo = mix(albedo, ortho, 0.65);
+            }
         }
+    } else if (surface_kind == 4u) {
+        albedo = munich_foliage_color(category, h1, h2, in.world_pos, n.z);
+    } else if (surface_kind == 5u) {
+        albedo = mix(vec3<f32>(0.26, 0.18, 0.12), vec3<f32>(0.36, 0.26, 0.18), h1);
     } else {
         albedo = munich_wall_color(category, h1, h2, in.world_pos);
     }
 
     // Lighting: warm directional sun + cool Bavarian sky / warm ground bounce hemisphere
     let sun_dir = normalize(cam.sun_dir_texel.xyz);
-    let ndotl = max(dot(n, sun_dir), 0.0);
+    let shade_n = select(n, vec3<f32>(0.0, 0.0, 1.0), is_water);
+    let ndotl = max(dot(shade_n, sun_dir), 0.0);
     let shadow = sample_shadow_pcf(in.light_clip, ndotl);
 
     // Subtle directional differentiation on vertical walls even in shadow (classic iso readability)
-    let side_fill = 0.5 + 0.5 * dot(n, normalize(vec3<f32>(-0.6, 0.7, 0.35)));
-    let sky_factor = clamp(n.z * 0.5 + 0.5, 0.0, 1.0);
+    let side_fill = 0.5 + 0.5 * dot(shade_n, normalize(vec3<f32>(-0.6, 0.7, 0.35)));
+    let sky_factor = clamp(shade_n.z * 0.5 + 0.5, 0.0, 1.0);
     let sky_col = vec3<f32>(0.68, 0.76, 0.88);
     let bounce_col = vec3<f32>(0.54, 0.50, 0.45);
     let ambient = mix(bounce_col, sky_col, sky_factor) * (0.46 + 0.14 * side_fill);
@@ -253,17 +322,21 @@ fn fs_main(in: MainVsOut) -> MainFsOut {
     let sun_col = vec3<f32>(1.04, 0.98, 0.88);
     let direct = sun_col * ndotl * (0.12 + 0.88 * shadow) * 0.78;
 
-    // Gentle contact-darkening in deeper areas / shadow troughs
-    let lit = albedo * (ambient + direct);
+    var lit = albedo * (ambient + direct);
+    if (is_water) {
+        // Gentle specular sky glint across Isar ripples
+        let glint = smoothstep(0.72, 0.96, value_noise_2d(in.world_pos.xy * vec2<f32>(0.35, 0.85)));
+        lit = lit + vec3<f32>(0.10, 0.16, 0.18) * glint * (0.3 + 0.7 * shadow);
+    }
 
     // Convert linear -> sRGB for crisp, accurate PNG output
     let srgb = pow(clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
 
     var out: MainFsOut;
     out.color = vec4<f32>(srgb, 1.0);
-    // Pack normal in [-1,1] and normalized building ID for crease/outline pass
+    // Pack normal in [-1,1] and normalized building/tree ID for crease/outline pass
     let id_tag = f32(b_hash & 0x0000ffffu) / 65535.0;
-    out.normal_id = vec4<f32>(n.x, n.y, n.z, id_tag);
+    out.normal_id = vec4<f32>(shade_n.x, shade_n.y, shade_n.z, id_tag);
     return out;
 }
 

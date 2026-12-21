@@ -125,3 +125,95 @@ name = "Friedensengel"
 easting = 693172.7
 northing = 5335272.3
 anchor = false
+
+[[landmarks]]
+id = "koenigsplatz"
+name = "Königsplatz"
+easting = 690840.0
+northing = 5335662.4
+anchor = false
+
+[[landmarks]]
+id = "pinakothek"
+name = "Alte Pinakothek"
+easting = 691153.3
+northing = 5335981.1
+anchor = false
+
+[[landmarks]]
+id = "siegestor"
+name = "Siegestor & LMU"
+easting = 692032.2
+northing = 5336460.0
+anchor = false
+
+[[landmarks]]
+id = "chinesischer_turm"
+name = "Chinesischer Turm"
+easting = 692788.7
+northing = 5336499.9
+anchor = false
+
+[[landmarks]]
+id = "kleinhesseloher_see"
+name = "Kleinhesseloher See"
+easting = 693152.6
+northing = 5337409.0
+anchor = false
+
+[[landmarks]]
+id = "muenchner_freiheit"
+name = "Münchner Freiheit"
+easting = 692300.5
+northing = 5337533.8
+anchor = false
+
+[[landmarks]]
+id = "theresienwiese"
+name = "Theresienwiese"
+easting = 689422.9
+northing = 5333957.5
+anchor = true
+
+[[landmarks]]
+id = "gaertnerplatz"
+name = "Gärtnerplatz"
+easting = 691674.0
+northing = 5334150.4
+anchor = false
+
+[[landmarks]]
+id = "ostbahnhof"
+name = "Ostbahnhof & Werksviertel"
+easting = 693805.0
+northing = 5333752.7
+anchor = false
+
+[[landmarks]]
+id = "nymphenburg"
+name = "Schloss Nymphenburg"
+easting = 686158.1
+northing = 5336922.1
+anchor = true
+
+[[landmarks]]
+id = "olympiapark"
+name = "Olympiapark & Stadion"
+easting = 689325.4
+northing = 5338677.2
+anchor = true
+
+[[landmarks]]
+id = "olympiaturm"
+name = "Olympiaturm"
+easting = 689840.4
+northing = 5338855.7
+anchor = false
+
+[[landmarks]]
+id = "bmw_welt"
+name = "BMW Welt & Vierzylinder"
+easting = 690032.1
+northing = 5339133.5
+anchor = true
+

@@ -262,6 +262,36 @@ impl Database {
         Ok(n)
     }
 
+    /// Update `has_water` and `has_park` semantic tags for existing quadrants in a single transaction.
+    pub fn set_quadrant_tags(
+        &mut self,
+        water: &HashSet<QuadrantCoord>,
+        park: &HashSet<QuadrantCoord>,
+    ) -> Result<(usize, usize)> {
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE quadrants SET has_water = 0, has_park = 0", [])?;
+        let mut water_n = 0usize;
+        let mut park_n = 0usize;
+        {
+            let mut stmt_w = tx.prepare(
+                "UPDATE quadrants SET has_water = 1, updated_at = datetime('now')
+                 WHERE qx = ?1 AND qy = ?2",
+            )?;
+            for &q in water {
+                water_n += stmt_w.execute(params![q.qx, q.qy])?;
+            }
+            let mut stmt_p = tx.prepare(
+                "UPDATE quadrants SET has_park = 1, updated_at = datetime('now')
+                 WHERE qx = ?1 AND qy = ?2",
+            )?;
+            for &q in park {
+                park_n += stmt_p.execute(params![q.qx, q.qy])?;
+            }
+        }
+        tx.commit()?;
+        Ok((water_n, park_n))
+    }
+
     pub fn generated_set(&self) -> Result<HashSet<QuadrantCoord>> {
         let mut stmt = self.conn.prepare(
             "SELECT qx, qy FROM quadrants

@@ -25,7 +25,7 @@ See [PLAN.md](PLAN.md) for the full roadmap and phase checklist.
 ### Prerequisites
 - **Rust** (Edition 2024 / `rustc >= 1.85`)
 - A Vulkan-capable GPU (or Mesa `lavapipe` software Vulkan fallback)
-- Bavaria LDBV LoD2 CityGML tile(s) for Munich placed in `assets/` (downloaded free under `CC BY 4.0` from [LDBV OpenData – 3D-Gebäudemodelle LoD2](https://geodaten.bayern.de/opengeodata/OpenDataDetail.html?pn=lod2), e.g., `LoD2_32_690_5334_2_BY` for Innenstadt and `LoD2_32_692_5334_2_BY` for Lehel).
+- `curl` (used by `fetch-lod2` and `fetch-osm` to download Bavaria LDBV LoD2 `CC BY 4.0` tiles and BBBike Munich OSM extracts automatically)
 
 ### Build & Run
 
@@ -39,23 +39,33 @@ cargo build --release
 # 1. Initialize data directories, SQLite database, pilot quadrants, and Munich landmarks
 ./target/release/munich-pixel init
 
-# 2. Ingest Bavaria LDBV LoD2 CityGML files into spatial binary mesh chunks + terrain
-./target/release/munich-pixel ingest assets/*.gml
+# 2. Download Bavaria LDBV LoD2 CityGML 2km x 2km tiles (presets: core, inner, ring, full)
+./target/release/munich-pixel fetch-lod2 --preset ring
 
-# 3. Inspect database, landmarks, and mesh cache stats
+# 3. Ingest Bavaria LDBV LoD2 CityGML files into spatial binary mesh chunks + terrain
+./target/release/munich-pixel ingest assets/lod2/*.gml
+
+# 4. Fetch Munich OpenStreetMap extract and bake per-chunk ground maps + 3D trees + DB tags
+./target/release/munich-pixel fetch-osm
+./target/release/munich-pixel ingest-osm assets/muenchen.osm.pbf
+
+# 5. Inspect database, landmarks, mesh cache, and OSM cache stats
 ./target/release/munich-pixel status
 
-# 4. Render a 1024x1024 (2x2 quadrant) isometric tile (e.g. Frauenkirche & Marienplatz)
+# 6. Render a single 1024x1024 (2x2 quadrant) isometric tile (e.g. Frauenkirche & Marienplatz)
 ./target/release/munich-pixel render --qx -1 --qy -1 --save-quadrants
 
-# 5. Verify pixel alignment across overlapping horizontal and vertical 2x2 renders
+# 7. Batch-render the entire ingested city, stitch an overview mosaic, and generate viewer.html
+./target/release/munich-pixel render-all --overview-scale 8
+
+# 8. Verify pixel alignment across overlapping horizontal and vertical 2x2 renders
 ./target/release/munich-pixel verify-seams --qx -1 --qy 0
 
-# 6. Preview a seam-free generation strip plan for a quadrant rectangle
+# 9. Preview a seam-free generation strip plan for a quadrant rectangle
 ./target/release/munich-pixel plan --min-qx -2 --max-qx 2 --min-qy -2 --max-qy 2
 ```
 
-Rendered tiles are saved to `data/renders/` (gitignored along with `assets/` and `data/`).
+Rendered quadrants (`data/renders/quadrants/`), the stitched overview (`data/renders/munich_overview.png`), and the interactive pan/zoom map (`data/renders/viewer.html`) are saved under `data/renders/` (gitignored along with `assets/` and `data/`).
 
 ---
 
@@ -74,7 +84,7 @@ All map geometry, camera angles, scale, pilot bounds, and Munich landmarks are d
 
 - [x] **Phase 0:** Rust workspace, UTM↔isometric projection math, SQLite quadrant store, seam-free legality rules & strip planner
 - [x] **Phase 1:** Parallel Bavaria CityGML LoD2 ingestion, 3D triangulation, zstd spatial mesh cache & global terrain grid
-- [x] **Phase 2:** Headless native `wgpu` orthographic renderer with world-snapped shadows, Munich semantic palette, `2×` SSAA crease outlines & seam verification
+- [x] **Phase 2:** Headless native `wgpu` orthographic renderer with world-snapped shadows, Munich semantic palette, OSM ground context (Isar, parks, plazas, roads, rail/tram, bridges), 3D tree canopies, `2×` SSAA crease outlines & seam verification
 - [ ] **Phase 3:** Munich art direction & golden seed dataset (`ml/`)
 - [ ] **Phase 4:** Omni-infill dataset builder & `Qwen/Image-Edit` LoRA fine-tuning
 - [ ] **Phase 5:** Local Generation & QA Studio (`mp-studio` + `web/studio`)
@@ -87,4 +97,5 @@ All map geometry, camera angles, scale, pilot bounds, and Munich landmarks are d
 
 - **Code:** MIT License
 - **3D Building Data:** Bayerische Vermessungsverwaltung – Landesamt für Digitalisierung, Breitband und Vermessung (LDBV), *3D-Gebäudemodelle (LoD2)*, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Ground & Foliage Context:** © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, licensed under [ODbL](https://opendatacommons.org/licenses/odbl/).
 - **Inspiration:** Andy Coenen's [Isometric NYC](https://cannoneyed.com/projects/isometric-nyc).
