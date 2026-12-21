@@ -404,9 +404,10 @@ fn cmd_fetch_lod2(
         "core" => (690, 692, 5334, 5334),
         "inner" => (688, 694, 5332, 5336),
         "ring" => (686, 694, 5332, 5338),
+        "metro" => (684, 694, 5328, 5344),
         "full" => (680, 700, 5326, 5344),
         other => bail!(
-            "unknown preset '{other}' (expected one of: core, inner, ring, full)"
+            "unknown preset '{other}' (expected one of: core, inner, ring, metro, full)"
         ),
     };
 
@@ -823,24 +824,20 @@ fn cmd_render_all(
         cand_max_qy = cand_max_qy.max(q.qy);
     }
 
-    let chunk_boxes: Vec<UtmBounds> = manifest
-        .chunks
-        .iter()
-        .map(|c| UtmBounds {
-            min_e: c.min_e,
-            max_e: c.max_e,
-            min_n: c.min_n,
-            max_n: c.max_n,
-        })
-        .collect();
+    let city_bounds = UtmBounds {
+        min_e: manifest.bounds_e[0],
+        max_e: manifest.bounds_e[1],
+        min_n: manifest.bounds_n[0],
+        max_n: manifest.bounds_n[1],
+    };
 
     let mut active_set: HashSet<QuadrantCoord> = HashSet::new();
     for qy in (cand_min_qy - 2)..=(cand_max_qy + 2) {
         for qx in (cand_min_qx - 2)..=(cand_max_qx + 2) {
             let q = QuadrantCoord::new(qx, qy);
             let (min_u, max_u, min_v, max_v) = proj.quadrant_screen_rect(q);
-            let q_utm = proj.screen_rect_utm_bounds(min_u, max_u, min_v, max_v, -5.0, 45.0);
-            if chunk_boxes.iter().any(|b| q_utm.intersects(*b)) {
+            let q_utm_ground = proj.screen_rect_utm_bounds(min_u, max_u, min_v, max_v, 0.0, 0.0);
+            if q_utm_ground.intersects(city_bounds) {
                 active_set.insert(q);
             }
         }

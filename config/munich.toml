@@ -10,9 +10,9 @@ origin_northing = 5334752.7
 origin_elevation = 515.0
 
 [camera]
-# Azimuth in degrees clockwise from North (45° = looking from SW toward NE)
-azimuth_deg = 45.0
-# Elevation in degrees above horizon (30° = classic 2:1 pixel-art isometric projection)
+# Azimuth in degrees clockwise from North (0° = looking from South toward North, standard map orientation)
+azimuth_deg = 0.0
+# Elevation in degrees above horizon (30° = classic 2:1 oblique/isometric foreshortening)
 elevation_deg = 30.0
 # Fixed sun direction for deterministic architectural shading
 sun_azimuth_deg = 225.0
@@ -216,4 +216,61 @@ name = "BMW Welt & Vierzylinder"
 easting = 690032.1
 northing = 5339133.5
 anchor = true
+
+[[landmarks]]
+id = "botanischer_garten"
+name = "Botanischer Garten"
+easting = 685929.1
+northing = 5337507.7
+anchor = false
+
+[[landmarks]]
+id = "flaucher"
+name = "Flaucher (Isar)"
+easting = 690413.0
+northing = 5331825.3
+anchor = false
+
+[[landmarks]]
+id = "tierpark_hellabrunn"
+name = "Tierpark Hellabrunn"
+easting = 690152.8
+northing = 5330236.8
+anchor = false
+
+[[landmarks]]
+id = "giesing"
+name = "Grünwalder Stadion (Giesing)"
+easting = 691641.4
+northing = 5331855.2
+anchor = false
+
+[[landmarks]]
+id = "harlaching"
+name = "Harlaching"
+easting = 690930.6
+northing = 5329261.3
+anchor = false
+
+[[landmarks]]
+id = "perlacher_forst"
+name = "Perlacher Forst (Nord)"
+easting = 693250.1
+northing = 5329005.3
+anchor = false
+
+[[landmarks]]
+id = "aumeister"
+name = "Aumeister (Engl. Garten)"
+easting = 694691.3
+northing = 5340314.1
+anchor = false
+
+[[landmarks]]
+id = "allianz_arena"
+name = "Allianz Arena"
+easting = 694953.9
+northing = 5343950.3
+anchor = true
+
 
