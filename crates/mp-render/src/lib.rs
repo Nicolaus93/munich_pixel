@@ -540,10 +540,22 @@ impl TileRenderer {
         let hi_w = out_w * SSAA + 2 * hi_pad;
         let hi_h = out_h * SSAA + 2 * hi_pad;
 
-        // Conservative UTM bounds for both camera view and upwind shadow casters (+240m margin).
+        // Tile ground center in origin-relative meters (used to center ortho/shadow depth ranges so
+        // tiles many kilometers from Marienplatz never depth-clip and keep full Depth32Float precision).
+        let center_utm = proj.unproject_ground((min_u + max_u) * 0.5, (min_v + max_v) * 0.5);
+        let center_rel = Vec3::new(
+            center_utm.easting - proj.origin_e,
+            center_utm.northing - proj.origin_n,
+            0.0,
+        );
+
+        // Conservative UTM bounds for both camera view (up to 310m for Olympiaturm) and upwind shadow casters.
         let cam_utm =
-            proj.screen_rect_utm_bounds(pad_min_u, pad_max_u, pad_min_v, pad_max_v, -25.0, 130.0);
+            proj.screen_rect_utm_bounds(pad_min_u, pad_max_u, pad_min_v, pad_max_v, -25.0, 310.0);
         let query_utm = cam_utm.expand(240.0);
+        // Leaner UTM bounds for draped ground & bridge textures (ground + bridge decks lie within ~[-25, 50]m).
+        let ground_cam_utm =
+            proj.screen_rect_utm_bounds(pad_min_u, pad_max_u, pad_min_v, pad_max_v, -25.0, 50.0);
 
         let chunks = load_chunks_for_utm_bounds(cache_dir, query_utm)
             .context("failed to load mesh chunks; run `munich-pixel ingest` first")?;
@@ -606,7 +618,7 @@ impl TileRenderer {
             });
 
         // Optional OSM stitched ground & bridge-deck atlases for visible camera area (globally aligned)
-        let atlas_bounds = cam_utm.expand(40.0);
+        let atlas_bounds = ground_cam_utm.expand(40.0);
         let ground_atlas = load_ground_atlas_for_utm_bounds(cache_dir, atlas_bounds)?;
         let (ground_tex_opt, ground_mode, uv_xform) = if let Some((
             rgba,
@@ -673,6 +685,7 @@ impl TileRenderer {
         });
 
         // Build deterministic camera & world-snapped light view-projection matrices.
+        let cam_center_z = center_rel.dot(proj.forward);
         let view_proj = build_ortho_vp(
             proj.right,
             proj.up,
@@ -681,8 +694,8 @@ impl TileRenderer {
             pad_max_u,
             pad_min_v,
             pad_max_v,
-            -1200.0,
-            1200.0,
+            cam_center_z - 1200.0,
+            cam_center_z + 1200.0,
         );
 
         let sun_dir = sun_direction(cfg.camera.sun_azimuth_deg, cfg.camera.sun_elevation_deg);
@@ -691,14 +704,9 @@ impl TileRenderer {
         let light_up = light_right.cross(light_fwd).normalize();
 
         // Tile ground center in origin-relative meters, snapped to global shadow texel grid!
-        let center_utm = proj.unproject_ground((min_u + max_u) * 0.5, (min_v + max_v) * 0.5);
-        let center_rel = Vec3::new(
-            center_utm.easting - proj.origin_e,
-            center_utm.northing - proj.origin_n,
-            0.0,
-        );
         let lc_x = (center_rel.dot(light_right) / SHADOW_TEXEL_M).round() * SHADOW_TEXEL_M;
         let lc_y = (center_rel.dot(light_up) / SHADOW_TEXEL_M).round() * SHADOW_TEXEL_M;
+        let light_center_z = center_rel.dot(light_fwd);
         let shadow_half_span = (SHADOW_MAP_SIZE as f64) * SHADOW_TEXEL_M * 0.5;
 
         let light_view_proj = build_ortho_vp(
@@ -709,8 +717,8 @@ impl TileRenderer {
             lc_x + shadow_half_span,
             lc_y - shadow_half_span,
             lc_y + shadow_half_span,
-            -1200.0,
-            1200.0,
+            light_center_z - 1200.0,
+            light_center_z + 1200.0,
         );
 
         let cam_uniform = CameraUniform {
