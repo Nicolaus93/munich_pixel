@@ -15,6 +15,7 @@ ml/__pycache__/
 # Web / JS
 web/**/node_modules/
 web/**/dist/
+web/viewer/public/dzi/
 tools/**/node_modules/
 tools/**/dist/
 

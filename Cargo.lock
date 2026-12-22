@@ -902,6 +902,8 @@ dependencies = [
  "mp-core",
  "mp-geo",
  "mp-render",
+ "serde",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
 ]
@@ -911,6 +913,8 @@ name = "mp-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "image",
+ "rayon",
  "rusqlite",
  "serde",
  "serde_json",

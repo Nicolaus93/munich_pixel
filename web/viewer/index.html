@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Munich Pixel — Interactive Isometric Map</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <div id="osd-viewer" aria-label="Munich Pixel interactive map"></div>
+
+      <!-- Top-left title & map badge -->
+      <header class="hud-card hud-brand">
+        <div class="brand-row">
+          <span class="brand-crest" aria-hidden="true"></span>
+          <div>
+            <h1 id="map-title">Munich Pixel</h1>
+            <p id="map-subtitle" class="muted">Loading Deep Zoom map…</p>
+          </div>
+        </div>
+      </header>
+
+      <!-- Top-right quick toolbar -->
+      <div class="hud-toolbar">
+        <div id="compare-control" class="hud-card compare-control hidden">
+          <button id="btn-compare" class="hud-btn" title="Toggle 3D comparison (C)">
+            <span class="dot"></span> 3D Compare
+          </button>
+          <input
+            id="compare-slider"
+            type="range"
+            min="0"
+            max="100"
+            value="0"
+            aria-label="3D overlay opacity"
+          />
+          <span id="compare-pct" class="mono">0%</span>
+        </div>
+
+        <div class="hud-card btn-group">
+          <button id="btn-pins" class="hud-btn active" title="Toggle landmark pins (P)">
+            Pins
+          </button>
+          <button id="btn-grid" class="hud-btn" title="Toggle 512px quadrant grid (G)">
+            Grid
+          </button>
+          <button id="btn-smooth" class="hud-btn active" title="Crisp nearest-neighbor pixel rendering (N)">
+            Crisp
+          </button>
+          <button id="btn-share" class="hud-btn" title="Copy permalink to current view">
+            Share
+          </button>
+          <button id="btn-drawer" class="hud-btn active" title="Toggle landmarks panel (L)">
+            Landmarks
+          </button>
+        </div>
+      </div>
+
+      <!-- Right collapsible landmarks drawer -->
+      <aside id="landmarks-drawer" class="hud-card drawer">
+        <div class="drawer-header">
+          <h2>Landmarks</h2>
+          <span id="landmark-count" class="badge">0</span>
+        </div>
+        <div id="landmarks-list" class="landmarks-list"></div>
+        <div class="drawer-footer muted">
+          Shortcuts: <kbd>+</kbd>/<kbd>-</kbd> zoom · <kbd>0</kbd> reset · <kbd>C</kbd> 3D · <kbd>G</kbd> grid · <kbd>P</kbd> pins
+        </div>
+      </aside>
+
+      <!-- Bottom-left live coordinate HUD -->
+      <div class="hud-card hud-coords mono" id="coords-hud">
+        <span id="hud-quad">q=(0, 0)</span>
+        <span class="sep">|</span>
+        <span id="hud-px">px=(0, 0)</span>
+        <span class="sep">|</span>
+        <span id="hud-utm">UTM —</span>
+        <span class="sep">|</span>
+        <span id="zoom-readout">100%</span>
+      </div>
+
+      <!-- Bottom-right zoom controls -->
+      <div class="hud-card zoom-controls">
+        <button id="btn-zoom-in" class="icon-btn" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        <button id="btn-zoom-1x" class="icon-btn text-btn" title="Native 1:1 pixel zoom (1)" aria-label="Native 1:1 zoom">1:1</button>
+        <button id="btn-zoom-out" class="icon-btn" title="Zoom out (-)" aria-label="Zoom out">&minus;</button>
+        <button id="btn-zoom-reset" class="icon-btn text-btn" title="Reset view (0)" aria-label="Reset view">Fit</button>
+      </div>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

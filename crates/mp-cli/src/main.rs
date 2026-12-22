@@ -7,7 +7,10 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use image::{Rgba, RgbaImage, imageops};
-use mp_core::{Database, MunichConfig, QuadrantCoord, UtmBounds, UtmPoint, plan_rect};
+use mp_core::{
+    Database, DziOptions, GridBounds, MunichConfig, QuadrantCoord, UtmBounds, UtmPoint,
+    build_map_meta, export_dzi_pyramid, plan_rect, stitch_quadrants_dir,
+};
 use mp_geo::{
     ingest_citygml_files, ingest_osm_pbf, load_chunks_for_utm_bounds, load_manifest,
     load_osm_manifest,
@@ -140,6 +143,44 @@ enum Commands {
         #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
         qy: i32,
     },
+    /// Export a stitched map PNG or quadrant directory into a Deep Zoom Image (DZI) pyramid + viewer metadata
+    ExportDzi {
+        /// Path to an already-stitched pixel-art PNG (mutually exclusive with --quads-dir)
+        #[arg(long)]
+        image: Option<PathBuf>,
+        /// Path to a directory of q_<qx>_<qy>.png quadrants (auto-detects bounds and stitches)
+        #[arg(long)]
+        quads_dir: Option<PathBuf>,
+        /// Optional companion 3D comparison PNG to export alongside as compare.dzi
+        #[arg(long)]
+        compare_image: Option<PathBuf>,
+        /// Optional seam_report.json from modal_stitch.py to auto-read quadrant bounds
+        #[arg(long)]
+        seam_report: Option<PathBuf>,
+        /// Output directory for <name>.dzi, <name>_files/, and map_meta.json
+        #[arg(long, default_value = "data/dzi")]
+        out_dir: PathBuf,
+        /// Base stem for the DZI descriptor & tiles directory
+        #[arg(long, default_value = "munich")]
+        name: String,
+        /// Display title written into map_meta.json
+        #[arg(long, default_value = "Munich Pixel")]
+        title: String,
+        /// DZI tile size in pixels (default 256)
+        #[arg(long, default_value_t = 256)]
+        tile_size: u32,
+        /// DZI tile edge overlap in pixels (default 1)
+        #[arg(long, default_value_t = 1)]
+        overlap: u32,
+        #[arg(long, allow_hyphen_values = true)]
+        min_qx: Option<i32>,
+        #[arg(long, allow_hyphen_values = true)]
+        max_qx: Option<i32>,
+        #[arg(long, allow_hyphen_values = true)]
+        min_qy: Option<i32>,
+        #[arg(long, allow_hyphen_values = true)]
+        max_qy: Option<i32>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -193,6 +234,36 @@ fn main() -> Result<()> {
             skip_existing,
         } => cmd_render_all(&cfg, &root, overview_scale, full_mosaic, skip_existing),
         Commands::VerifySeams { qx, qy } => cmd_verify_seams(&cfg, &root, qx, qy),
+        Commands::ExportDzi {
+            image,
+            quads_dir,
+            compare_image,
+            seam_report,
+            out_dir,
+            name,
+            title,
+            tile_size,
+            overlap,
+            min_qx,
+            max_qx,
+            min_qy,
+            max_qy,
+        } => cmd_export_dzi(
+            &cfg,
+            image,
+            quads_dir,
+            compare_image,
+            seam_report,
+            &out_dir,
+            &name,
+            &title,
+            tile_size,
+            overlap,
+            min_qx,
+            max_qx,
+            min_qy,
+            max_qy,
+        ),
     }
 }
 
@@ -1420,4 +1491,168 @@ fn cmd_verify_seams(cfg: &MunichConfig, root: &PathBuf, qx: i32, qy: i32) -> Res
     } else {
         bail!("seam mismatch exceeded threshold (h_mean={h_mean:.6}, v_mean={v_mean:.6})");
     }
+}
+
+#[derive(serde::Deserialize)]
+struct SeamReportBounds {
+    min_qx: i32,
+    max_qx: i32,
+    min_qy: i32,
+    max_qy: i32,
+}
+
+#[derive(serde::Deserialize)]
+struct SeamReportFile {
+    bounds: SeamReportBounds,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_export_dzi(
+    cfg: &MunichConfig,
+    image_path: Option<PathBuf>,
+    quads_dir: Option<PathBuf>,
+    compare_image: Option<PathBuf>,
+    seam_report: Option<PathBuf>,
+    out_dir: &PathBuf,
+    name: &str,
+    title: &str,
+    tile_size: u32,
+    overlap: u32,
+    min_qx: Option<i32>,
+    max_qx: Option<i32>,
+    min_qy: Option<i32>,
+    max_qy: Option<i32>,
+) -> Result<()> {
+    let t0 = Instant::now();
+    let qpx = cfg.grid.quadrant_px;
+    let qm = cfg.grid.quadrant_meters;
+
+    let (img, mut bounds) = match (image_path, quads_dir) {
+        (Some(img_p), None) => {
+            let loaded = image::open(&img_p)
+                .with_context(|| format!("failed to open image {}", img_p.display()))?
+                .to_rgba8();
+            let (w, h) = loaded.dimensions();
+
+            let report_bounds = if let Some(ref rep_p) = seam_report {
+                let text = std::fs::read_to_string(rep_p)
+                    .with_context(|| format!("failed to read seam report {}", rep_p.display()))?;
+                let parsed: SeamReportFile = serde_json::from_str(&text)
+                    .with_context(|| format!("invalid seam report JSON {}", rep_p.display()))?;
+                Some(parsed.bounds)
+            } else {
+                None
+            };
+
+            let cols = (w / qpx).max(1) as i32;
+            let rows = (h / qpx).max(1) as i32;
+            let b_min_qx = min_qx
+                .or_else(|| report_bounds.as_ref().map(|b| b.min_qx))
+                .unwrap_or(0);
+            let b_max_qx = max_qx
+                .or_else(|| report_bounds.as_ref().map(|b| b.max_qx))
+                .unwrap_or(b_min_qx + cols - 1);
+            let b_min_qy = min_qy
+                .or_else(|| report_bounds.as_ref().map(|b| b.min_qy))
+                .unwrap_or(0);
+            let b_max_qy = max_qy
+                .or_else(|| report_bounds.as_ref().map(|b| b.max_qy))
+                .unwrap_or(b_min_qy + rows - 1);
+
+            (
+                loaded,
+                GridBounds {
+                    min_qx: b_min_qx,
+                    max_qx: b_max_qx,
+                    min_qy: b_min_qy,
+                    max_qy: b_max_qy,
+                    quadrant_px: qpx,
+                    quadrant_meters: qm,
+                },
+            )
+        }
+        (None, Some(qdir)) => stitch_quadrants_dir(&qdir, qpx, qm)?,
+        (Some(_), Some(_)) => bail!("specify either --image or --quads-dir, not both"),
+        (None, None) => bail!("specify either --image <PNG> or --quads-dir <DIR>"),
+    };
+
+    if let Some(v) = min_qx {
+        bounds.min_qx = v;
+    }
+    if let Some(v) = max_qx {
+        bounds.max_qx = v;
+    }
+    if let Some(v) = min_qy {
+        bounds.min_qy = v;
+    }
+    if let Some(v) = max_qy {
+        bounds.max_qy = v;
+    }
+
+    let opts = DziOptions {
+        name: name.to_string(),
+        tile_size,
+        overlap,
+    };
+    let stats = export_dzi_pyramid(&img, out_dir, &opts)?;
+    println!(
+        "Exported DZI pyramid: {} ({}x{} px, {} levels, {} tiles) in {:.2}s",
+        stats.dzi_path.display(),
+        stats.width,
+        stats.height,
+        stats.levels,
+        stats.tiles_written,
+        t0.elapsed().as_secs_f64()
+    );
+
+    let compare_dzi_rel = if let Some(cmp_path) = compare_image {
+        let cmp_t0 = Instant::now();
+        let mut cmp_img = image::open(&cmp_path)
+            .with_context(|| format!("failed to open compare image {}", cmp_path.display()))?
+            .to_rgba8();
+        if cmp_img.dimensions() != (stats.width, stats.height) {
+            cmp_img = imageops::resize(
+                &cmp_img,
+                stats.width,
+                stats.height,
+                imageops::FilterType::Lanczos3,
+            );
+        }
+        let cmp_opts = DziOptions {
+            name: "compare".to_string(),
+            tile_size,
+            overlap,
+        };
+        let cmp_stats = export_dzi_pyramid(&cmp_img, out_dir, &cmp_opts)?;
+        println!(
+            "Exported compare DZI: {} ({} tiles) in {:.2}s",
+            cmp_stats.dzi_path.display(),
+            cmp_stats.tiles_written,
+            cmp_t0.elapsed().as_secs_f64()
+        );
+        Some("compare.dzi".to_string())
+    } else {
+        None
+    };
+
+    let meta = build_map_meta(
+        cfg,
+        title,
+        stats.width,
+        stats.height,
+        bounds,
+        format!("{name}.dzi"),
+        compare_dzi_rel,
+        &opts,
+    );
+    let in_bounds_count = meta.landmarks.iter().filter(|l| l.in_bounds).count();
+    let meta_path = out_dir.join("map_meta.json");
+    std::fs::write(&meta_path, serde_json::to_string_pretty(&meta)? + "\n")
+        .with_context(|| format!("failed to write {}", meta_path.display()))?;
+    println!(
+        "Wrote viewer metadata: {} ({in_bounds_count}/{} landmarks inside map bounds)",
+        meta_path.display(),
+        meta.landmarks.len()
+    );
+    Ok(())
 }

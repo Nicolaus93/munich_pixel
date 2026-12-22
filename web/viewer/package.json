@@ -1,0 +1,19 @@
+{
+  "name": "munich-pixel-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173 --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173 --host 127.0.0.1"
+  },
+  "dependencies": {
+    "openseadragon": "^5.0.1"
+  },
+  "devDependencies": {
+    "@types/openseadragon": "^5.0.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}
