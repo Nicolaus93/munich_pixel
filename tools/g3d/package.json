@@ -1,0 +1,11 @@
+{
+  "name": "munich-pixel-g3d",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "3d-tiles-renderer": "^0.4.12",
+    "esbuild": "^0.24.2",
+    "playwright-core": "^1.47.2",
+    "three": "^0.170.0"
+  }
+}

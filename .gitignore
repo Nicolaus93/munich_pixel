@@ -15,6 +15,8 @@ ml/__pycache__/
 # Web / JS
 web/**/node_modules/
 web/**/dist/
+tools/**/node_modules/
+tools/**/dist/
 
 # Environment & OS files
 .env

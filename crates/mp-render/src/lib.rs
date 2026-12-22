@@ -10,6 +10,8 @@ use mp_geo::{
 };
 use wgpu::util::DeviceExt;
 
+mod facades;
+
 const SHADOW_MAP_SIZE: u32 = 2048;
 /// World-space meters per shadow map texel (exact power of 2, snapped globally for pixel-exact tile seams).
 const SHADOW_TEXEL_M: f64 = 0.5;
@@ -20,10 +22,11 @@ const SSAA: u32 = 2;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
-struct GpuVertex {
-    pos: [f32; 3],
-    normal: [f32; 3],
-    meta: [u32; 4],
+pub(crate) struct GpuVertex {
+    pub(crate) pos: [f32; 3],
+    pub(crate) normal: [f32; 3],
+    pub(crate) meta: [u32; 4],
+    pub(crate) facade: [f32; 4],
 }
 
 impl From<&MeshVertex> for GpuVertex {
@@ -37,6 +40,7 @@ impl From<&MeshVertex> for GpuVertex {
                 v.roof_type as u32,
                 v.building_hash,
             ],
+            facade: [0.0; 4],
         }
     }
 }
@@ -264,6 +268,11 @@ impl TileRenderer {
                     offset: 24,
                     shader_location: 2,
                     format: wgpu::VertexFormat::Uint32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: 40,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32x4,
                 },
             ],
         };
@@ -577,20 +586,8 @@ impl TileRenderer {
             append_flat_fallback_ground(cfg, query_utm, &mut vertices, &mut indices);
         }
 
-        // 2. Building chunks (skip building GroundSurface polygons since global terrain covers ground)
-        for chunk in &chunks {
-            let base = vertices.len() as u32;
-            vertices.extend(chunk.vertices.iter().map(GpuVertex::from));
-            for tri in chunk.indices.chunks_exact(3) {
-                let v0 = &chunk.vertices[tri[0] as usize];
-                if v0.surface_kind == 0 {
-                    continue;
-                }
-                indices.push(base + tri[0]);
-                indices.push(base + tri[1]);
-                indices.push(base + tri[2]);
-            }
-        }
+        // 2. Building chunks with exact per-panel facade metrics + deterministic 3D balconies & French doors
+        facades::append_buildings_and_facades(&chunks, &mut vertices, &mut indices);
 
         // 3. Optional OSM 3D foliage chunks (trees cast real shadows & occlude around buildings)
         let foliage_chunks = load_foliage_chunks_for_utm_bounds(cache_dir, query_utm)?;
@@ -1143,6 +1140,7 @@ fn append_flat_fallback_ground(
             pos: [x, y, -0.2],
             normal: [0.0, 0.0, 1.0],
             meta: [0, 0, 0, 0],
+            facade: [0.0; 4],
         });
     }
     indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
