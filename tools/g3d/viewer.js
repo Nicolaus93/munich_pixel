@@ -61,6 +61,8 @@ window.initViewer = function initViewer(apiKey, canvasSize = 1024, dpr = 2) {
   tiles.errorTarget = 1;
   tiles.maxDepth = 40;
   tiles.loadSiblings = true;
+  tiles.lruCache.minSize = 400;
+  tiles.lruCache.maxSize = 600;
   tiles.registerPlugin(
     new GoogleCloudAuthPlugin({
       apiToken: apiKey,

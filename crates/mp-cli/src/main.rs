@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use image::{Rgba, RgbaImage, imageops};
 use mp_core::{
     Database, DziOptions, GridBounds, MunichConfig, QuadrantCoord, UtmBounds, UtmPoint,
-    build_map_meta, export_dzi_pyramid, plan_rect, stitch_quadrants_dir,
+    build_map_meta, export_dzi_from_quadrants_dir, export_dzi_pyramid, plan_rect,
 };
 use mp_geo::{
     ingest_citygml_files, ingest_osm_pbf, load_chunks_for_utm_bounds, load_manifest,
@@ -154,6 +154,9 @@ enum Commands {
         /// Optional companion 3D comparison PNG to export alongside as compare.dzi
         #[arg(long)]
         compare_image: Option<PathBuf>,
+        /// Optional directory of q_<qx>_<qy>.png 3D compare renders (streamed low-RAM DZI)
+        #[arg(long)]
+        compare_quads_dir: Option<PathBuf>,
         /// Optional seam_report.json from modal_stitch.py to auto-read quadrant bounds
         #[arg(long)]
         seam_report: Option<PathBuf>,
@@ -238,6 +241,7 @@ fn main() -> Result<()> {
             image,
             quads_dir,
             compare_image,
+            compare_quads_dir,
             seam_report,
             out_dir,
             name,
@@ -253,6 +257,7 @@ fn main() -> Result<()> {
             image,
             quads_dir,
             compare_image,
+            compare_quads_dir,
             seam_report,
             &out_dir,
             &name,
@@ -1512,6 +1517,7 @@ fn cmd_export_dzi(
     image_path: Option<PathBuf>,
     quads_dir: Option<PathBuf>,
     compare_image: Option<PathBuf>,
+    compare_quads_dir: Option<PathBuf>,
     seam_report: Option<PathBuf>,
     out_dir: &PathBuf,
     name: &str,
@@ -1527,22 +1533,28 @@ fn cmd_export_dzi(
     let qpx = cfg.grid.quadrant_px;
     let qm = cfg.grid.quadrant_meters;
 
-    let (img, mut bounds) = match (image_path, quads_dir) {
+    let report_bounds = if let Some(ref rep_p) = seam_report {
+        let text = std::fs::read_to_string(rep_p)
+            .with_context(|| format!("failed to read seam report {}", rep_p.display()))?;
+        let parsed: SeamReportFile = serde_json::from_str(&text)
+            .with_context(|| format!("invalid seam report JSON {}", rep_p.display()))?;
+        Some(parsed.bounds)
+    } else {
+        None
+    };
+
+    let opts = DziOptions {
+        name: name.to_string(),
+        tile_size,
+        overlap,
+    };
+
+    let (stats, bounds) = match (image_path, quads_dir) {
         (Some(img_p), None) => {
             let loaded = image::open(&img_p)
                 .with_context(|| format!("failed to open image {}", img_p.display()))?
                 .to_rgba8();
             let (w, h) = loaded.dimensions();
-
-            let report_bounds = if let Some(ref rep_p) = seam_report {
-                let text = std::fs::read_to_string(rep_p)
-                    .with_context(|| format!("failed to read seam report {}", rep_p.display()))?;
-                let parsed: SeamReportFile = serde_json::from_str(&text)
-                    .with_context(|| format!("invalid seam report JSON {}", rep_p.display()))?;
-                Some(parsed.bounds)
-            } else {
-                None
-            };
 
             let cols = (w / qpx).max(1) as i32;
             let rows = (h / qpx).max(1) as i32;
@@ -1559,42 +1571,42 @@ fn cmd_export_dzi(
                 .or_else(|| report_bounds.as_ref().map(|b| b.max_qy))
                 .unwrap_or(b_min_qy + rows - 1);
 
-            (
-                loaded,
-                GridBounds {
-                    min_qx: b_min_qx,
-                    max_qx: b_max_qx,
-                    min_qy: b_min_qy,
-                    max_qy: b_max_qy,
+            let bounds = GridBounds {
+                min_qx: b_min_qx,
+                max_qx: b_max_qx,
+                min_qy: b_min_qy,
+                max_qy: b_max_qy,
+                quadrant_px: qpx,
+                quadrant_meters: qm,
+            };
+            let stats = export_dzi_pyramid(&loaded, out_dir, &opts)?;
+            (stats, bounds)
+        }
+        (None, Some(qdir)) => {
+            let override_bounds = match (min_qx, max_qx, min_qy, max_qy) {
+                (Some(a), Some(b), Some(c), Some(d)) => Some(GridBounds {
+                    min_qx: a,
+                    max_qx: b,
+                    min_qy: c,
+                    max_qy: d,
                     quadrant_px: qpx,
                     quadrant_meters: qm,
-                },
-            )
+                }),
+                _ => report_bounds.as_ref().map(|rb| GridBounds {
+                    min_qx: min_qx.unwrap_or(rb.min_qx),
+                    max_qx: max_qx.unwrap_or(rb.max_qx),
+                    min_qy: min_qy.unwrap_or(rb.min_qy),
+                    max_qy: max_qy.unwrap_or(rb.max_qy),
+                    quadrant_px: qpx,
+                    quadrant_meters: qm,
+                }),
+            };
+            export_dzi_from_quadrants_dir(&qdir, qpx, qm, out_dir, &opts, override_bounds)?
         }
-        (None, Some(qdir)) => stitch_quadrants_dir(&qdir, qpx, qm)?,
         (Some(_), Some(_)) => bail!("specify either --image or --quads-dir, not both"),
         (None, None) => bail!("specify either --image <PNG> or --quads-dir <DIR>"),
     };
 
-    if let Some(v) = min_qx {
-        bounds.min_qx = v;
-    }
-    if let Some(v) = max_qx {
-        bounds.max_qx = v;
-    }
-    if let Some(v) = min_qy {
-        bounds.min_qy = v;
-    }
-    if let Some(v) = max_qy {
-        bounds.max_qy = v;
-    }
-
-    let opts = DziOptions {
-        name: name.to_string(),
-        tile_size,
-        overlap,
-    };
-    let stats = export_dzi_pyramid(&img, out_dir, &opts)?;
     println!(
         "Exported DZI pyramid: {} ({}x{} px, {} levels, {} tiles) in {:.2}s",
         stats.dzi_path.display(),
@@ -1605,7 +1617,29 @@ fn cmd_export_dzi(
         t0.elapsed().as_secs_f64()
     );
 
-    let compare_dzi_rel = if let Some(cmp_path) = compare_image {
+    let cmp_opts = DziOptions {
+        name: "compare".to_string(),
+        tile_size,
+        overlap,
+    };
+    let compare_dzi_rel = if let Some(cmp_qdir) = compare_quads_dir {
+        let cmp_t0 = Instant::now();
+        let (cmp_stats, _) = export_dzi_from_quadrants_dir(
+            &cmp_qdir,
+            qpx,
+            qm,
+            out_dir,
+            &cmp_opts,
+            Some(bounds),
+        )?;
+        println!(
+            "Exported compare DZI (streaming): {} ({} tiles) in {:.2}s",
+            cmp_stats.dzi_path.display(),
+            cmp_stats.tiles_written,
+            cmp_t0.elapsed().as_secs_f64()
+        );
+        Some("compare.dzi".to_string())
+    } else if let Some(cmp_path) = compare_image {
         let cmp_t0 = Instant::now();
         let mut cmp_img = image::open(&cmp_path)
             .with_context(|| format!("failed to open compare image {}", cmp_path.display()))?
@@ -1618,11 +1652,6 @@ fn cmd_export_dzi(
                 imageops::FilterType::Lanczos3,
             );
         }
-        let cmp_opts = DziOptions {
-            name: "compare".to_string(),
-            tile_size,
-            overlap,
-        };
         let cmp_stats = export_dzi_pyramid(&cmp_img, out_dir, &cmp_opts)?;
         println!(
             "Exported compare DZI: {} ({} tiles) in {:.2}s",
