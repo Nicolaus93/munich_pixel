@@ -112,14 +112,24 @@
       </div>
 
       <!-- Right collapsible landmarks drawer -->
-      <aside id="landmarks-drawer" class="hud-card drawer">
+      <aside id="landmarks-drawer" class="hud-card drawer" aria-label="Munich Landmarks">
         <div class="drawer-header">
-          <h2>Landmarks</h2>
-          <span id="landmark-count" class="badge">0</span>
+          <div class="drawer-title-group">
+            <h2>Landmarks</h2>
+            <span id="landmark-count" class="badge">0</span>
+          </div>
+          <button
+            id="btn-drawer-close"
+            class="icon-btn drawer-close-btn"
+            title="Collapse landmarks panel (L)"
+            aria-label="Collapse landmarks panel"
+          >
+            &times;
+          </button>
         </div>
         <div id="landmarks-list" class="landmarks-list"></div>
-        <div class="drawer-footer muted">
-          Shortcuts: <kbd>+</kbd>/<kbd>-</kbd> zoom · <kbd>0</kbd> reset · <kbd>C</kbd> 3D · <kbd>G</kbd> grid · <kbd>Q</kbd> QA · <kbd>P</kbd> pins
+        <div id="drawer-footer" class="drawer-footer muted">
+          Shortcuts: <kbd>+</kbd>/<kbd>-</kbd> zoom · <kbd>0</kbd> reset · <kbd>G</kbd> grid · <kbd>P</kbd> pins · <kbd>L</kbd> panel
         </div>
       </aside>
 

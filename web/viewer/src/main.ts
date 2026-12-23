@@ -565,15 +565,31 @@ async function init(): Promise<void> {
     }
   }
 
+  const isMobileViewport = () => window.matchMedia('(max-width: 780px)').matches;
+
+  function setDrawerCollapsed(collapsed: boolean): void {
+    drawer.classList.toggle('collapsed', collapsed);
+    btnDrawer.classList.toggle('active', !collapsed);
+  }
+
   function jumpToLandmark(lm: ViewerLandmark): void {
     const pt = new OpenSeadragon.Point(lm.osd_x, lm.osd_y);
-    const targetZoom = Math.max(viewer.viewport.getZoom(), 2.2);
-    viewer.viewport.panTo(pt, false);
-    viewer.viewport.zoomTo(targetZoom, pt, false);
+    const targetZoom = Math.max(viewer.viewport.getZoom(), 4.0);
+    const aspect = viewer.viewport.getAspectRatio();
+    const boxW = 1 / targetZoom;
+    const boxH = boxW / aspect;
+    // Atomically pan + zoom so the landmark lands dead-center on screen
+    viewer.viewport.fitBounds(
+      new OpenSeadragon.Rect(pt.x - boxW / 2, pt.y - boxH / 2, boxW, boxH),
+      false
+    );
     for (const [id, btn] of listButtons) {
       btn.classList.toggle('selected', id === lm.id);
     }
     window.history.replaceState(null, '', `#landmark=${encodeURIComponent(lm.id)}`);
+    if (isMobileViewport()) {
+      setDrawerCollapsed(true);
+    }
   }
 
   const addSection = (label: string, items: ViewerLandmark[], enabled: boolean) => {
@@ -606,17 +622,21 @@ async function init(): Promise<void> {
       const el = document.createElement('div');
       el.className = 'osd-pin';
       el.innerHTML =
+        `<div class="osd-pin-inner">` +
         `<div class="osd-pin-label">${lm.name}</div>` +
         `<div class="osd-pin-stem"></div>` +
-        `<div class="osd-pin-dot"></div>`;
-      el.addEventListener('click', (e) => {
+        `<div class="osd-pin-dot"></div>` +
+        `</div>`;
+      const inner = el.firstElementChild as HTMLElement;
+      inner.addEventListener('click', (e) => {
         e.stopPropagation();
         jumpToLandmark(lm);
       });
       viewer.addOverlay({
         element: el,
         location: new OpenSeadragon.Point(lm.osd_x, lm.osd_y),
-        placement: OpenSeadragon.Placement.BOTTOM,
+        placement: OpenSeadragon.Placement.TOP_LEFT,
+        checkResize: false,
       });
       pinElements.push(el);
     }
@@ -627,8 +647,14 @@ async function init(): Promise<void> {
   const btnGrid = byId<HTMLButtonElement>('btn-grid');
   const btnSmooth = byId<HTMLButtonElement>('btn-smooth');
   const btnDrawer = byId<HTMLButtonElement>('btn-drawer');
+  const btnDrawerClose = byId<HTMLButtonElement>('btn-drawer-close');
   const btnShare = byId<HTMLButtonElement>('btn-share');
   const drawer = byId<HTMLElement>('landmarks-drawer');
+
+  // Start collapsed on mobile viewports so the map is immediately unobstructed
+  if (isMobileViewport()) {
+    setDrawerCollapsed(true);
+  }
 
   const togglePins = () => {
     pinsVisible = !pinsVisible;
@@ -663,8 +689,7 @@ async function init(): Promise<void> {
   };
 
   const toggleDrawer = () => {
-    const collapsed = drawer.classList.toggle('collapsed');
-    btnDrawer.classList.toggle('active', !collapsed);
+    setDrawerCollapsed(!drawer.classList.contains('collapsed'));
   };
 
   btnQa.addEventListener('click', toggleQaMode);
@@ -672,6 +697,7 @@ async function init(): Promise<void> {
   btnGrid.addEventListener('click', toggleGrid);
   btnSmooth.addEventListener('click', toggleCrisp);
   btnDrawer.addEventListener('click', toggleDrawer);
+  btnDrawerClose.addEventListener('click', () => setDrawerCollapsed(true));
 
   // QA Panel button handlers
   byId<HTMLButtonElement>('qa-add-high').addEventListener('click', () => {
