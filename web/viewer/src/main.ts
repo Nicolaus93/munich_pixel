@@ -59,7 +59,8 @@ interface QaReport {
   tiles: Record<string, QaTileScore>;
 }
 
-const DZI_BASE = './dzi';
+const DZI_BASE = (import.meta.env.VITE_DZI_BASE as string | undefined) || './dzi';
+const QA_ENABLED = import.meta.env.DEV || import.meta.env.VITE_ENABLE_QA === '1';
 
 function byId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -367,32 +368,36 @@ async function init(): Promise<void> {
     showToast(`Downloaded bad_tiles.json (${tiles.length} tiles)`);
   }
 
-  // Load QA scan + any previously saved marked tiles in background
-  Promise.all([
-    fetch(`${DZI_BASE}/qa_scores.json`, { cache: 'no-cache' })
-      .then((r) => (r.ok ? (r.json() as Promise<QaReport>) : null))
-      .catch(() => null),
-    fetch('/api/marked-tiles', { cache: 'no-cache' })
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null),
-  ]).then(([report, saved]) => {
-    qaReport = report;
-    if (report) {
-      qaSummary.innerHTML =
-        `Auto-scan: <b style="color:#fb923c">${report.high_count} high</b> · ` +
-        `<b style="color:#facc15">${report.medium_count} med</b> / ${report.total_quads} quads`;
-    } else {
-      qaSummary.textContent = 'No qa_scores.json found (run ml/qa_scan.py)';
-    }
-    if (saved && Array.isArray(saved.tiles)) {
-      for (const pair of saved.tiles) {
-        if (Array.isArray(pair) && pair.length === 2) {
-          markedSet.add(quadKey(Number(pair[0]), Number(pair[1])));
+  if (!QA_ENABLED) {
+    btnQa.classList.add('hidden');
+  } else {
+    // Load QA scan + any previously saved marked tiles in background
+    Promise.all([
+      fetch(`${DZI_BASE}/qa_scores.json`, { cache: 'no-cache' })
+        .then((r) => (r.ok ? (r.json() as Promise<QaReport>) : null))
+        .catch(() => null),
+      fetch('/api/marked-tiles', { cache: 'no-cache' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]).then(([report, saved]) => {
+      qaReport = report;
+      if (report) {
+        qaSummary.innerHTML =
+          `Auto-scan: <b style="color:#fb923c">${report.high_count} high</b> · ` +
+          `<b style="color:#facc15">${report.medium_count} med</b> / ${report.total_quads} quads`;
+      } else {
+        qaSummary.textContent = 'No qa_scores.json found (run ml/qa_scan.py)';
+      }
+      if (saved && Array.isArray(saved.tiles)) {
+        for (const pair of saved.tiles) {
+          if (Array.isArray(pair) && pair.length === 2) {
+            markedSet.add(quadKey(Number(pair[0]), Number(pair[1])));
+          }
         }
       }
-    }
-    updateQaUi();
-  });
+      updateQaUi();
+    });
+  }
 
   // 60 FPS Canvas Overlay renderer (handles both Grid and QA layers smoothly)
   function resizeCanvas(): void {
@@ -638,6 +643,7 @@ async function init(): Promise<void> {
   };
 
   const toggleQaMode = () => {
+    if (!QA_ENABLED) return;
     qaMode = !qaMode;
     btnQa.classList.toggle('qa-active', qaMode);
     qaPanel.classList.toggle('hidden', !qaMode);

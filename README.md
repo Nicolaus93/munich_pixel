@@ -246,6 +246,23 @@ Repeat Stage 5 as needed until all remaining edge cases are clean.
 
 ---
 
+### Stage 6 — Publish Static Site to Cloudflare Pages (`tools/build_cf_site.py`)
+
+Bundle the production viewer (with local QA controls hidden) alongside a pixel-only `512×512` WebP (`q=92`) Deep Zoom pyramid (`4,038` files, `~400 MiB` — well within Cloudflare Pages' Free tier of `20,000` files, `25 MiB`/file, and unlimited static bandwidth) and deploy with Wrangler:
+
+```bash
+# 1. Stream-build 512x512 WebP DZI + production Vite bundle + edge-caching _headers
+python3 tools/build_cf_site.py --quality 92
+
+# 2. Deploy to Cloudflare Pages (first deploy creates the project; subsequent deploys deduplicate unchanged tiles)
+npx wrangler pages project create munich-pixel --production-branch main
+npx wrangler pages deploy data/deploy_cf/site --project-name munich-pixel --branch main
+```
+
+Live map: **`https://munich-pixel.pages.dev`**
+
+---
+
 ## Cost Breakdown (786 MP Full Metro Munich)
 
 Observed API and cloud GPU costs for the complete `30,720 × 25,600 px` (`3,000`-quadrant) Munich build, using Modal H100 SXM5 all-in pricing (`~$4.86/hr` = GPU + 4 vCPU + 48 GB RAM):

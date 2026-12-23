@@ -78,5 +78,6 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: true,
+    copyPublicDir: process.env.VITE_SKIP_PUBLIC_DIR !== '1',
   },
 });
