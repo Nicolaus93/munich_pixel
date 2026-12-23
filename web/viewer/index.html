@@ -9,6 +9,7 @@
   <body>
     <div id="app">
       <div id="osd-viewer" aria-label="Munich Pixel interactive map"></div>
+      <canvas id="grid-qa-canvas" aria-hidden="true"></canvas>
 
       <!-- Top-left title & map badge -->
       <header class="hud-card hud-brand">
@@ -20,6 +21,39 @@
           </div>
         </div>
       </header>
+
+      <!-- Left floating QA / Tile-Marking Panel (shown when QA mode is active) -->
+      <aside id="qa-panel" class="hud-card qa-panel hidden" aria-label="Tile QA & Marking">
+        <div class="qa-header">
+          <h2>QA Tile Marker</h2>
+          <span id="qa-marked-badge" class="badge badge-danger">0 marked</span>
+        </div>
+        <div id="qa-summary" class="qa-summary muted">Loading QA scan…</div>
+        <div class="qa-actions">
+          <button id="qa-add-high" class="qa-btn" title="Mark all high-severity auto-flagged tiles">+ High</button>
+          <button id="qa-add-med" class="qa-btn" title="Mark all medium-severity auto-flagged tiles">+ Med</button>
+          <button id="qa-clear" class="qa-btn" title="Clear all marked tiles">Clear</button>
+        </div>
+        <div class="qa-actions">
+          <button id="qa-prev" class="qa-btn" title="Jump to previous flagged tile ([)">&larr; Prev</button>
+          <span id="qa-tour-pos" class="mono muted qa-tour-pos">—</span>
+          <button id="qa-next" class="qa-btn" title="Jump to next flagged tile (])">Next &rarr;</button>
+        </div>
+        <label class="qa-toggle">
+          <input id="qa-show-heat" type="checkbox" checked />
+          <span>Show auto-flagged heatmap</span>
+        </label>
+        <div class="qa-actions qa-save-row">
+          <button id="qa-save" class="qa-btn qa-btn-primary" title="Save marked tiles to data/stitch/munich_full_l4/bad_tiles.json">
+            Save bad_tiles.json
+          </button>
+          <button id="qa-download" class="qa-btn" title="Download JSON copy">DL</button>
+        </div>
+        <div id="qa-cost" class="qa-hint mono muted">Est. 15-step repair: ~$0.00</div>
+        <div class="qa-hint muted">
+          <b>Click</b> tile to toggle · <b>Shift+Drag</b> box mark · <b>Alt+Drag</b> box unmark · <kbd>C</kbd> 3D compare
+        </div>
+      </aside>
 
       <!-- Top-right quick toolbar -->
       <div class="hud-toolbar">
@@ -39,6 +73,9 @@
         </div>
 
         <div class="hud-card btn-group">
+          <button id="btn-qa" class="hud-btn" title="Toggle QA Tile-Marking mode (Q)">
+            <span class="dot"></span> QA
+          </button>
           <button id="btn-pins" class="hud-btn active" title="Toggle landmark pins (P)">
             Pins
           </button>
@@ -65,7 +102,7 @@
         </div>
         <div id="landmarks-list" class="landmarks-list"></div>
         <div class="drawer-footer muted">
-          Shortcuts: <kbd>+</kbd>/<kbd>-</kbd> zoom · <kbd>0</kbd> reset · <kbd>C</kbd> 3D · <kbd>G</kbd> grid · <kbd>P</kbd> pins
+          Shortcuts: <kbd>+</kbd>/<kbd>-</kbd> zoom · <kbd>0</kbd> reset · <kbd>C</kbd> 3D · <kbd>G</kbd> grid · <kbd>Q</kbd> QA · <kbd>P</kbd> pins
         </div>
       </aside>
 
@@ -78,6 +115,8 @@
         <span id="hud-utm">UTM —</span>
         <span class="sep">|</span>
         <span id="zoom-readout">100%</span>
+        <span id="hud-qa-sep" class="sep hidden">|</span>
+        <span id="hud-qa" class="hidden"></span>
       </div>
 
       <!-- Bottom-right zoom controls -->

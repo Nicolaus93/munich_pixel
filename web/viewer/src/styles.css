@@ -429,6 +429,129 @@ kbd {
   border: 1px solid rgba(56, 189, 248, 0.32);
 }
 
+#grid-qa-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+}
+
+body.qa-cursor #osd-viewer {
+  cursor: crosshair;
+}
+
+.hud-btn.qa-active {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fee2e2;
+}
+
+.hud-btn.qa-active .dot {
+  background: #ef4444;
+  box-shadow: 0 0 8px #ef4444;
+}
+
+.qa-panel {
+  position: fixed;
+  top: 84px;
+  left: 14px;
+  width: 266px;
+  z-index: 20;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.qa-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.qa-header h2 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #fca5a5;
+}
+
+.badge-danger {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.qa-summary {
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.qa-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.qa-btn {
+  flex: 1;
+  appearance: none;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 6px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease;
+}
+
+.qa-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-strong);
+}
+
+.qa-btn-primary {
+  flex: 3;
+  background: rgba(239, 68, 68, 0.24);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fee2e2;
+}
+
+.qa-btn-primary:hover {
+  background: rgba(239, 68, 68, 0.36);
+}
+
+.qa-tour-pos {
+  font-size: 11px;
+  min-width: 58px;
+  text-align: center;
+}
+
+.qa-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: #cbd5e1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.qa-toggle input {
+  accent-color: #ef4444;
+}
+
+.qa-hint {
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
 .hidden {
   display: none !important;
 }
