@@ -375,6 +375,9 @@ def _load_stitch_pipeline(
 ):
     import torch
     from diffusers import QwenImageEditPlusPipeline
+    from diffusers.utils import logging as diffusers_logging
+
+    diffusers_logging.set_verbosity_error()
 
     lora_file = Path(lora_path)
     if not lora_file.exists():
@@ -424,6 +427,7 @@ def _load_stitch_pipeline(
             pipe.fuse_lora(adapter_names=["lightning", "munich"], lora_scale=1.0)
             pipe.unload_lora_weights()
 
+    pipe.set_progress_bar_config(disable=True)
     print(f"Pipeline ready in {time.perf_counter() - t0:.1f}s")
     return pipe
 
@@ -490,7 +494,7 @@ class StitchWorker:
         elapsed = time.perf_counter() - t0
 
         buf = io.BytesIO()
-        out_img.save(buf, format="PNG")
+        out_img.save(buf, format="PNG", compress_level=1)
         return buf.getvalue(), elapsed
 
 
@@ -642,7 +646,9 @@ def run_stitch(
     save_step_debug: bool | None = None,
     save_full_png: bool | None = None,
     pack_quadrants_tar: bool | None = None,
+    commit_every: int = 10,
 ) -> dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor
     from PIL import Image, ImageDraw
 
     vol.reload()
@@ -758,69 +764,81 @@ def run_stitch(
             fuse_lora=fuse_lora,
         )
 
-        for w_idx, wave in enumerate(waves, start=1):
-            wave_t0 = time.perf_counter()
-            call_args: list[tuple[bytes, str, int, float, int]] = []
-            step_meta: list[tuple[int, WavefrontStep, int]] = []
+        def _prep_step(item: tuple[int, WavefrontStep, int]) -> tuple[bytes, str, int, float, int]:
+            s_num, step, s_seed = item
+            wx, wy = step.window_tl
+            comp = Image.new("RGB", (1024, 1024))
+            for q in _window_quadrants(step.window_tl):
+                lx = (q[0] - wx) * 512
+                ly = (q[1] - wy) * 512
+                src_path = (
+                    quads_dir / q_filename(q)
+                    if q in step.context
+                    else renders_dir / q_filename(q)
+                )
+                tile_im = Image.open(src_path).convert("RGB")
+                if tile_im.size != (512, 512):
+                    tile_im = tile_im.resize((512, 512), Image.LANCZOS)
+                comp.paste(tile_im, (lx, ly))
 
-            for step in wave:
-                step_counter += 1
-                wx, wy = step.window_tl
-                comp = Image.new("RGB", (1024, 1024))
-                for q in _window_quadrants(step.window_tl):
-                    lx = (q[0] - wx) * 512
-                    ly = (q[1] - wy) * 512
-                    src_path = (
-                        quads_dir / q_filename(q)
-                        if q in step.context
-                        else renders_dir / q_filename(q)
-                    )
-                    tile_im = Image.open(src_path).convert("RGB")
-                    if tile_im.size != (512, 512):
-                        tile_im = tile_im.resize((512, 512), Image.LANCZOS)
-                    comp.paste(tile_im, (lx, ly))
+            if save_step_debug:
+                comp.save(steps_dir / f"step_{s_num:04d}_{step.kind}_in.png", compress_level=1)
 
-                if save_step_debug:
-                    comp.save(steps_dir / f"step_{step_counter:04d}_{step.kind}_in.png")
+            buf = io.BytesIO()
+            comp.save(buf, format="PNG", compress_level=1)
+            return (buf.getvalue(), prompt_for_step(step), steps, guidance_scale, s_seed)
 
-                buf = io.BytesIO()
-                comp.save(buf, format="PNG")
-                prompt = prompt_for_step(step)
-                step_seed = seed + step_counter - 1
-                call_args.append((buf.getvalue(), prompt, steps, guidance_scale, step_seed))
-                step_meta.append((step_counter, step, step_seed))
+        def _save_step(item: tuple[tuple[int, WavefrontStep, int], tuple[bytes, float]]) -> float:
+            (s_num, step, _s_seed), (out_bytes, gpu_s) = item
+            out_img = Image.open(io.BytesIO(out_bytes)).convert("RGB")
+            if save_step_debug:
+                out_img.save(steps_dir / f"step_{s_num:04d}_{step.kind}_out.png", compress_level=1)
 
-            if effective_workers == 1 or len(call_args) == 1:
-                results = [worker.infer_tile.remote(*args) for args in call_args]
-            else:
-                results = list(worker.infer_tile.starmap(call_args))
+            wx, wy = step.window_tl
+            for tq in step.targets:
+                lx = (tq[0] - wx) * 512
+                ly = (tq[1] - wy) * 512
+                crop = out_img.crop((lx, ly, lx + 512, ly + 512))
+                crop.save(quads_dir / q_filename(tq), compress_level=1)
+            return gpu_s
 
-            for (s_num, step, s_seed), (out_bytes, gpu_s) in zip(step_meta, results):
-                gpu_seconds_total += gpu_s
-                out_img = Image.open(io.BytesIO(out_bytes)).convert("RGB")
-                if save_step_debug:
-                    out_img.save(steps_dir / f"step_{s_num:04d}_{step.kind}_out.png")
+        with ThreadPoolExecutor(max_workers=4) as io_pool:
+            for w_idx, wave in enumerate(waves, start=1):
+                wave_t0 = time.perf_counter()
+                step_meta: list[tuple[int, WavefrontStep, int]] = []
+                for step in wave:
+                    step_counter += 1
+                    step_meta.append((step_counter, step, seed + step_counter - 1))
 
-                wx, wy = step.window_tl
-                for tq in step.targets:
-                    lx = (tq[0] - wx) * 512
-                    ly = (tq[1] - wy) * 512
-                    crop = out_img.crop((lx, ly, lx + 512, ly + 512))
-                    crop.save(quads_dir / q_filename(tq))
+                call_args = list(io_pool.map(_prep_step, step_meta))
 
-            vol.commit()
-            elapsed_wall = time.perf_counter() - wall_t0
-            pct = 100.0 * step_counter / max(total_steps, 1)
-            eta_m = (
-                (elapsed_wall / max(step_counter, 1)) * (total_steps - step_counter) / 60.0
-            )
-            print(
-                f"Wave {w_idx}/{len(waves)} ({len(wave)} step(s)) in "
-                f"{time.perf_counter() - wave_t0:.1f}s wall | "
-                f"progress {step_counter}/{total_steps} ({pct:.1f}%) | "
-                f"GPU={gpu_seconds_total:.1f}s (~${gpu_seconds_total * H100_COST_PER_SEC:.2f}) | "
-                f"ETA {eta_m:.1f}m"
-            )
+                if effective_workers == 1 or len(call_args) == 1:
+                    results = [worker.infer_tile.remote(*args) for args in call_args]
+                else:
+                    results = list(worker.infer_tile.starmap(call_args))
+
+                for gpu_s in io_pool.map(_save_step, zip(step_meta, results)):
+                    gpu_seconds_total += gpu_s
+
+                committed = False
+                if commit_every <= 1 or w_idx == 1 or w_idx % commit_every == 0 or w_idx == len(waves):
+                    vol.commit()
+                    committed = True
+
+                elapsed_wall = time.perf_counter() - wall_t0
+                pct = 100.0 * step_counter / max(total_steps, 1)
+                eta_m = (
+                    (elapsed_wall / max(step_counter, 1)) * (total_steps - step_counter) / 60.0
+                )
+                print(
+                    f"Wave {w_idx}/{len(waves)} ({len(wave)} step(s)) in "
+                    f"{time.perf_counter() - wave_t0:.1f}s wall"
+                    f"{' [committed]' if committed else ''} | "
+                    f"progress {step_counter}/{total_steps} ({pct:.1f}%) | "
+                    f"GPU={gpu_seconds_total:.1f}s (~${gpu_seconds_total * H100_COST_PER_SEC:.2f}) | "
+                    f"ETA {eta_m:.1f}m",
+                    flush=True,
+                )
 
     wall_seconds = time.perf_counter() - wall_t0
     cols = max_qx - min_qx + 1
@@ -930,6 +948,8 @@ def main(
     save_step_debug: str = "auto",
     save_full_png: str = "auto",
     pack_tar: str = "auto",
+    commit_every: int = 10,
+    spawn: bool = False,
 ) -> None:
     def _parse_tri(val: str) -> bool | None:
         v = val.strip().lower()
@@ -941,7 +961,7 @@ def main(
     if mask_json:
         mask_cells = json.loads(Path(mask_json).read_text(encoding="utf-8"))
 
-    report = run_stitch.remote(
+    call_kwargs = dict(
         job_name=job_name,
         min_qx=min_qx,
         max_qx=max_qx,
@@ -964,7 +984,15 @@ def main(
         save_step_debug=_parse_tri(save_step_debug),
         save_full_png=_parse_tri(save_full_png),
         pack_quadrants_tar=_parse_tri(pack_tar),
+        commit_every=commit_every,
     )
+
+    if spawn:
+        fc = run_stitch.spawn(**call_kwargs)
+        print(f"Spawned detached run_stitch: call_id={fc.object_id}")
+        return
+
+    report = run_stitch.remote(**call_kwargs)
     print(json.dumps(report, indent=2))
     print(
         f"Download overview + report + quadrants.tar with:\n"
