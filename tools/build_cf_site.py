@@ -291,6 +291,10 @@ def main() -> None:
         else:
             shutil.copy2(item, dst)
 
+    og_src = REPO_ROOT / "web" / "viewer" / "og-image.jpg"
+    if og_src.exists():
+        shutil.copy2(og_src, site_dir / "og-image.jpg")
+
     # 2. Stream-export pixel-only 512x512 WebP DZI pyramid directly from quadrants
     if not args.skip_dzi:
         mode_desc = "lossless WebP" if args.lossless else f"WebP q={args.quality}"
