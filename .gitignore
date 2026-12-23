@@ -18,6 +18,7 @@ web/**/dist/
 web/viewer/public/dzi/
 tools/**/node_modules/
 tools/**/dist/
+.wrangler/
 
 # Environment & OS files
 .env
